@@ -1,8 +1,9 @@
 #Requires -Version 7.2
-param([switch]$Terminal,[switch]$ServerOnly,[switch]$OpenWhenReady)
+param([switch]$Terminal,[switch]$ServerOnly,[switch]$OpenWhenReady,[switch]$Demo)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
+if ($Demo) { $env:TL_ENABLE_DEMO_LOGIN='true' }
 function Test-TracingLight {
     try {
         $r=Invoke-WebRequest 'http://127.0.0.1:5000/' -NoProxy -TimeoutSec 2
@@ -45,6 +46,7 @@ try {
         $identity=Get-TracingLightLanIdentity $config.bind
         $lanArgs=@('--bind',$config.bind,'--cert',$identity.Certificate,'--key',$identity.Key)
         foreach ($ip in $config.allow) { $lanArgs+=@('--allow',$ip) }
+        if ($env:TL_ENABLE_DEMO_LOGIN -eq 'true') { $lanArgs+='--demo-catalog' }
     }
     if (!$ServerOnly) {
         $openCommand="& '"+$PSCommandPath.Replace("'","''")+"' -OpenWhenReady"
