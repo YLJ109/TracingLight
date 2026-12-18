@@ -1,9 +1,12 @@
+import { errorTypeLabel } from '@/lib/labels';
+import { visibleGrades, releasedAnswer } from '@/lib/visible-errors';
+import { visibleErrors } from '@/lib/visible-errors';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
-import { cacheGet, cacheSet } from '@/lib/short-cache';
+import { studentCourseIds, selectedCourseMember } from '@/lib/course-access';
 import { user, gradingTask, assignment, course, knowledgeMasteryLog, knowledgePoint, errorBook, answer, examSchedule, abilityPoint, abilityKnowledge, learningBehaviorLog, qaSession, classInfo, major, exam, examAttempt, examGrading } from '@/storage/database/shared/schema';
-import { eq, and, sql, inArray } from 'drizzle-orm';
+import { eq, ne, and, sql, inArray } from 'drizzle-orm';
 import { classifyMastery, isWeakMastery } from '@/lib/domain';
 
 export async function GET(request: NextRequest) {
@@ -16,18 +19,8 @@ export async function GET(request: NextRequest) {
     const studentId = authUser.userId;
     const courseId = searchParams.get('course_id') ? parseInt(searchParams.get('course_id')!) : null;
 
-    // 短缓存：学情数据低频变化，TTL 内直接返回上次聚合结果，削峰避免每次几十条查询全量打库。
-    // ?nocache=1 可强制绕过（如批改完成后主动刷新）；TTL 可用 CACHE_TTL_MS 覆盖（0=关闭）。
-    const cacheKey = `student-profile:${studentId}:${courseId ?? 'all'}`;
-    if (searchParams.get('nocache') !== '1') {
-      const hit = cacheGet(cacheKey);
-      if (hit != null) {
-        return new NextResponse(hit, { headers: { 'Content-Type': 'application/json' } });
-      }
-    }
-
     // Get student info
-    const studentRows = await db.select()
+    const studentRows = await db.select({id:user.id,username:user.username,real_name:user.real_name,student_no:user.student_no,class_id:user.class_id,student_level:user.student_level,avatar_url:user.avatar_url})
       .from(user)
       .where(eq(user.id, studentId))
       .limit(1)
@@ -49,22 +42,26 @@ export async function GET(request: NextRequest) {
 
     // 课程列表（供筛选下拉）：仅返回本班课程，避免“我的学情”出现非本班课程
     const courses = stuClassId
-      ? await db.select({ id: course.id, name: course.name }).from(course).where(eq(course.class_id, stuClassId)).execute()
+      ? await db.select({ id: course.id, name: course.name }).from(course).where(inArray(course.id,studentCourseIds(studentId))).execute()
       : [];
 
     // ============ 真实数据覆盖（全部维度）：平均分 + 薄弱知识点 ============
+    if (courseId !== null && !courses.some(c=>c.id===courseId)) return NextResponse.json({error:'课程不可用'},{status:403});
     const allGradings = await db.select({ total_score: sql<number>`COALESCE(${gradingTask.teacher_override_score}, ${gradingTask.total_score})`, full_score: gradingTask.full_score })
       .from(gradingTask)
-      .where(and(eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
+      .where(and(visibleGrades(studentId), eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
       .execute();
     const realTotalScore = allGradings.reduce((s, g) => s + (g.total_score || 0), 0);
     const realTotalFull = allGradings.reduce((s, g) => s + (g.full_score || 0), 0);
     const realAvgScore = realTotalFull > 0 ? Math.round((realTotalScore / realTotalFull) * 1000) / 10 : 0;
 
     // 真实薄弱知识点（每个知识点取最新掌握度，统一口径 isWeakMastery：弱 = [30,60)）
+    const enrolledCourseIds = courses.map(c=>c.id);
+    const enrolledPoints = db.select({id:knowledgePoint.id}).from(knowledgePoint)
+      .where(inArray(knowledgePoint.course_id,enrolledCourseIds));
     const allMastery = await db.select({ knowledge_point_id: knowledgeMasteryLog.knowledge_point_id, mastery_rate: knowledgeMasteryLog.mastery_rate, recorded_at: knowledgeMasteryLog.recorded_at })
       .from(knowledgeMasteryLog)
-      .where(eq(knowledgeMasteryLog.student_id, studentId))
+      .where(and(eq(knowledgeMasteryLog.student_id, studentId), inArray(knowledgeMasteryLog.knowledge_point_id,enrolledPoints)))
       .execute();
     const kpMasteryMap = new Map<number, number>();
     const kpMasteryDate = new Map<number, string>();
@@ -97,32 +94,30 @@ export async function GET(request: NextRequest) {
     const weakTop10 = realWeakKps.map((w) => ({ name: w.name, priority: '重点', masteryRate: w.masteryRate, lossWeight: 0 }));
 
     // ============ 真实核心指标（全部来自数据库） ============
-    // 学生班级 → 所修课程 → 应提交作业数
-    const enrolledCourseIds = stuClassId
-      ? (await db.select({ id: course.id }).from(course).where(eq(course.class_id, stuClassId)).execute()).map((c) => c.id)
-      : [];
     // 已完成作业数 = 有 ≥1 条完成批改的不同作业数（gradingTask 每道题一行，须按作业去重，避免多题作业虚增）
     const completedAssignmentRows = await db.select({ assignment_id: gradingTask.assignment_id })
       .from(gradingTask)
-      .where(and(eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
+      .where(and(visibleGrades(studentId), eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
       .execute();
     const completedAssignments = new Set(completedAssignmentRows.map((g) => g.assignment_id).filter((x): x is number => !!x)).size;
     const totalAssignments = enrolledCourseIds.length > 0
       ? ((await db.select({ count: sql<number>`count(*)` }).from(assignment)
-          .where(inArray(assignment.course_id, enrolledCourseIds)).execute())[0]?.count || 0)
+          .where(and(inArray(assignment.course_id, enrolledCourseIds),ne(assignment.status,'draft'))).execute())[0]?.count || 0)
       : 0;
     const completionRate = totalAssignments > 0
       ? Math.min(100, Math.round((completedAssignments / totalAssignments) * 100))
       : 0;
 
     // 累计做题量（已提交作答数）
+    const submitted = and(eq(answer.student_id, studentId), eq(answer.is_submitted, true),
+      inArray(assignment.course_id,enrolledCourseIds), ne(assignment.status,'draft'));
     const answerCount = (await db.select({ count: sql<number>`count(*)` }).from(answer)
-      .where(and(eq(answer.student_id, studentId), eq(answer.is_submitted, true)))
+      .innerJoin(assignment,eq(assignment.id,answer.assignment_id)).where(submitted)
       .execute())[0]?.count || 0;
 
     // 错题总数 + 错题订正率（errorBook.review_status='mastered'）
     const errRows = await db.select({ review_status: errorBook.review_status }).from(errorBook)
-      .where(eq(errorBook.student_id, studentId)).execute();
+      .where(visibleErrors(studentId)).execute();
     const totalErrors = errRows.length;
     const masteredErrors = errRows.filter((r) => r.review_status === 'mastered').length;
     const correctionRate = totalErrors > 0 ? Math.round((masteredErrors / totalErrors) * 100) : 0;
@@ -132,7 +127,7 @@ export async function GET(request: NextRequest) {
       submitted_at: answer.submitted_at,
       end_time: assignment.end_time,
     }).from(answer).innerJoin(assignment, eq(answer.assignment_id, assignment.id))
-      .where(eq(answer.student_id, studentId)).execute();
+      .where(submitted).execute();
     const onTimeRows = submittedAnswers.filter((r) => {
       if (!r.submitted_at) return false;
       const s = new Date(r.submitted_at).getTime();
@@ -148,9 +143,10 @@ export async function GET(request: NextRequest) {
     let classRank: number | null = null;
     let classTotal = 0; // 参与排名的全班人数（含已批改作业的同学）
     if (stuClassId) {
-      const classmates = await db.select({ id: user.id }).from(user)
-        .where(and(eq(user.role, 'student'), eq(user.class_id, stuClassId)))
-        .execute();
+      const classmates = db.selectDistinct({id:user.id}).from(user)
+        .innerJoin(course,eq(course.class_id,user.class_id))
+        .where(and(eq(user.role,'student'),eq(user.is_active,true),selectedCourseMember(),
+          inArray(course.id,courseId ? [courseId] : enrolledCourseIds))).all();
       const classmateIds = classmates.map((c) => c.id);
       const classScoreMap: Record<number, { ts: number; tf: number }> = {};
       if (classmateIds.length > 0) {
@@ -160,7 +156,11 @@ export async function GET(request: NextRequest) {
           full_score: gradingTask.full_score,
         })
           .from(gradingTask)
-          .where(and(
+          .innerJoin(assignment,eq(assignment.id,gradingTask.assignment_id))
+          .innerJoin(course,eq(course.id,assignment.course_id))
+          .innerJoin(user,eq(user.id,gradingTask.student_id))
+          .where(and(eq(assignment.grades_published,true),releasedAnswer(),eq(user.class_id,course.class_id),selectedCourseMember(),
+            inArray(course.id,courseId ? [courseId] : enrolledCourseIds),
             inArray(gradingTask.student_id, classmateIds),
             eq(gradingTask.status, 'completed'),
           ))
@@ -200,10 +200,10 @@ export async function GET(request: NextRequest) {
         .execute();
       const assignmentIds = courseAssignments.map((a) => a.id);
 
-      let courseGradings: any[] = [];
+      let courseGradings: {assignment_id:number;full_score:number|null;total_score:number}[] = [];
       if (assignmentIds.length > 0) {
-        courseGradings = await db.select().from(gradingTask)
-          .where(and(
+        courseGradings = await db.select({assignment_id:gradingTask.assignment_id,full_score:gradingTask.full_score,total_score:sql<number>`coalesce(${gradingTask.teacher_override_score},${gradingTask.total_score})`}).from(gradingTask)
+          .where(and(visibleGrades(studentId),
             eq(gradingTask.student_id, studentId),
             inArray(gradingTask.assignment_id, assignmentIds),
             eq(gradingTask.status, 'completed'),
@@ -258,7 +258,7 @@ export async function GET(request: NextRequest) {
 
     // ============ 真实成绩趋势 + 课程对比（替换 mock） ============
     const allAssignments = await db.select({ id: assignment.id, end_time: assignment.end_time, title: assignment.title })
-      .from(assignment).execute();
+      .from(assignment).where(inArray(assignment.course_id,enrolledCourseIds)).execute();
     const asgnMap = new Map(allAssignments.map((a) => [a.id, a]));
 
     // 成绩趋势：按作业聚合（真实批改成绩），取最近 7 次
@@ -267,7 +267,7 @@ export async function GET(request: NextRequest) {
       total_score: sql<number>`COALESCE(${gradingTask.teacher_override_score}, ${gradingTask.total_score})`,
       full_score: gradingTask.full_score,
     }).from(gradingTask)
-      .where(and(eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
+      .where(and(visibleGrades(studentId), eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
       .execute();
     const byAssignment = new Map<number, { ts: number; tf: number }>();
     for (const g of trendGradings) {
@@ -288,7 +288,7 @@ export async function GET(request: NextRequest) {
     // 课程对比：按课程聚合真实掌握度 + 平均分 + 错题数（仅本班课程）
     const allCourses = stuClassId
       ? await db.select({ id: course.id, name: course.name, short_name: course.short_name })
-        .from(course).where(eq(course.class_id, stuClassId)).execute()
+        .from(course).where(inArray(course.id,studentCourseIds(studentId))).execute()
       : [];
     const realCourseComparison = await Promise.all(allCourses.map(async (c) => {
       const cAssignments = await db.select({ id: assignment.id }).from(assignment).where(eq(assignment.course_id, c.id)).execute();
@@ -297,7 +297,7 @@ export async function GET(request: NextRequest) {
       if (cAssignmentIds.length > 0) {
         const cGradings = await db.select({ total_score: sql<number>`COALESCE(${gradingTask.teacher_override_score}, ${gradingTask.total_score})`, full_score: gradingTask.full_score })
           .from(gradingTask)
-          .where(and(eq(gradingTask.student_id, studentId), inArray(gradingTask.assignment_id, cAssignmentIds)))
+          .where(and(visibleGrades(studentId), eq(gradingTask.student_id, studentId), inArray(gradingTask.assignment_id, cAssignmentIds)))
           .execute();
         const ts = cGradings.reduce((s, g) => s + (g.total_score || 0), 0);
         const tf = cGradings.reduce((s, g) => s + (g.full_score || 0), 0);
@@ -317,7 +317,7 @@ export async function GET(request: NextRequest) {
           : 0;
         const cErrors = await db.select({ id: errorBook.id })
           .from(errorBook)
-          .where(and(eq(errorBook.student_id, studentId), inArray(errorBook.knowledge_point_id, cKpIds)))
+          .where(and(visibleErrors(studentId), inArray(errorBook.knowledge_point_id, cKpIds)))
           .execute();
         errorCount = cErrors.length;
       }
@@ -340,7 +340,7 @@ export async function GET(request: NextRequest) {
 
     // 真实错题类型 + 订正
     const allErrRows = await db.select({ error_type: errorBook.error_type, review_status: errorBook.review_status })
-      .from(errorBook).where(eq(errorBook.student_id, studentId)).execute();
+      .from(errorBook).where(visibleErrors(studentId)).execute();
     const errTypes = allErrRows.map((e) => e.error_type || '');
     const errN = errTypes.length;
     const typeRatio = (re: RegExp) => (errN ? Math.round(errTypes.filter((t) => re.test(t)).length / errN * 100) : 0);
@@ -371,13 +371,8 @@ export async function GET(request: NextRequest) {
     // 错题类型分布（真实 errorBook）
     const errTypeDist = new Map<string, number>();
     for (const t of errTypes) errTypeDist.set(t, (errTypeDist.get(t) || 0) + 1);
-    const errLabels: Record<string, string> = {
-      concept_confusion: '概念混淆', calculation_error: '计算错误', logic_error: '逻辑错误',
-      knowledge_missing: '知识缺失', careless: '粗心大意', empty: '未作答', wrong: '答案错误',
-      method_error: '方法错误', step_missing: '步骤缺失', expression: '表达问题', incomplete: '未答完整', other: '其他',
-    };
     const errorTypeDistribution = [...errTypeDist.entries()].map(([t, c]) => ({
-      errorType: t, errorTypeLabel: errLabels[t] || t, count: c, percentage: errN ? Math.round(c / errN * 100) : 0,
+      errorType: t, errorTypeLabel: errorTypeLabel(t), count: c, percentage: errN ? Math.round(c / errN * 100) : 0,
     }));
     const errorData = { errors: errorTypeDistribution, errorTypeDistribution, totalErrors: errN };
 
@@ -387,7 +382,7 @@ export async function GET(request: NextRequest) {
       const examRows = await db.select({
         id: examSchedule.id, exam_name: examSchedule.exam_name, exam_date: examSchedule.exam_date,
         course_id: examSchedule.course_id, start_time: examSchedule.start_time, end_time: examSchedule.end_time,
-      }).from(examSchedule).where(eq(examSchedule.class_id, stuClassId)).execute();
+      }).from(examSchedule).where(and(eq(examSchedule.class_id, stuClassId),inArray(examSchedule.course_id,studentCourseIds(studentId)))).execute();
       const courseNameMap = new Map(courses.map((c) => [c.id, c.name]));
       const todayMs = new Date().setHours(0, 0, 0, 0);
       examScheduleReal = examRows
@@ -405,7 +400,7 @@ export async function GET(request: NextRequest) {
     // ============ 掌握率四段分层（真实） ============
     const scopeKpRows = (courseId
       ? await db.select({ id: knowledgePoint.id }).from(knowledgePoint).where(eq(knowledgePoint.course_id, courseId)).execute()
-      : await db.select({ id: knowledgePoint.id }).from(knowledgePoint).execute());
+      : await enrolledPoints.execute());
     const masteryTiers = { total: 0, mastered: 0, good: 0, weak: 0, none: 0 };
     for (const k of scopeKpRows) {
       const r = kpMasteryMap.get(k.id);
@@ -421,7 +416,7 @@ export async function GET(request: NextRequest) {
 
     // 全量知识点名映射（优势/薄弱通用）
     const kpNameFull = new Map(
-      (await db.select({ id: knowledgePoint.id, name: knowledgePoint.name }).from(knowledgePoint).execute()).map((k) => [k.id, k.name])
+      (await db.select({ id: knowledgePoint.id, name: knowledgePoint.name }).from(knowledgePoint).where(inArray(knowledgePoint.course_id,enrolledCourseIds)).execute()).map((k) => [k.id, k.name])
     );
 
     // 优势知识点 TOP3（真实，掌握度≥80） + 顽固/待复习错题（真实 errorBook）
@@ -431,7 +426,7 @@ export async function GET(request: NextRequest) {
       .slice(0, 3)
       .map(([id, r]) => ({ name: kpNameFull.get(id) || `知识点${id}`, masteryRate: r }));
     const stubbornRows = await db.select({ review_count: errorBook.review_count, review_status: errorBook.review_status })
-      .from(errorBook).where(eq(errorBook.student_id, studentId)).execute();
+      .from(errorBook).where(visibleErrors(studentId)).execute();
     const stubbornErrors = stubbornRows.filter((r) => (r.review_count || 0) >= 2).length;
     const pendingErrors = Math.max(0, totalErrors - masteredErrors);
 
@@ -506,7 +501,7 @@ export async function GET(request: NextRequest) {
       exam_id: examAttempt.exam_id,
       submitted_at: examAttempt.submitted_at,
       status: examAttempt.status,
-    }).from(examAttempt).where(eq(examAttempt.student_id, studentId)).execute();
+    }).from(examAttempt).where(and(eq(examAttempt.student_id, studentId),inArray(examAttempt.exam_id,db.select({id:exam.id}).from(exam).where(and(eq(exam.grades_published,true),inArray(exam.course_id,studentCourseIds(studentId))))))).execute();
     const submittedAttempts = examAttemptRows
       .filter((a) => ['submitted', 'auto_submitted', 'terminated', 'exceed'].includes(String(a.status)));
     const submittedExamIds = submittedAttempts.map((a) => a.exam_id);
@@ -517,7 +512,7 @@ export async function GET(request: NextRequest) {
     const examGradingRows = submittedExamIds.length
       ? await db.select({
           exam_id: examGrading.exam_id,
-          total_score: examGrading.total_score,
+          total_score: sql<number>`coalesce(${examGrading.teacher_override_score},${examGrading.total_score})`,
           full_score: examGrading.full_score,
           status: examGrading.status,
         }).from(examGrading)
@@ -572,7 +567,7 @@ export async function GET(request: NextRequest) {
       completed_at: gradingTask.completed_at,
     })
       .from(gradingTask)
-      .where(and(eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
+      .where(and(visibleGrades(studentId), eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
       .execute();
     const asgnTitleMap = new Map(allAssignments.map((a) => [a.id, a.title]));
     const timeline: Array<{ type: string; title: string; desc: string; ts: string }> = [];
@@ -656,8 +651,6 @@ export async function GET(request: NextRequest) {
           courseData,
         },
       };
-    // 写缓存供 TTL 内的后续请求直接复用
-    cacheSet(cacheKey, JSON.stringify(payload));
     return NextResponse.json(payload);
   } catch (e) {
     if (e && typeof (e as { status?: number }).status === "number") return e as NextResponse;

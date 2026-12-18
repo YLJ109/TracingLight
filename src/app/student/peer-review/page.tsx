@@ -1,16 +1,18 @@
 'use client';
+import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
+import { PageFrame } from '@/components/ui/workspace';
 import { apiFetch } from '@/lib/api-fetch';
 import { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
-import { BackButton } from '@/components/ui/back-button';
+import { AssignmentHeading } from '@/features/assignments/assignment-heading';
 import { SetActiveNav } from '@/components/app-shell';
 import {
-  Users, MessageSquare, Send, Loader2, BookOpen, ShieldCheck, CheckCircle2, Eye,
+  Users, MessageSquare, Send, Loader2, BookOpen, CheckCircle2, Eye,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -51,7 +53,8 @@ function fmt(n: number): string {
 }
 
 export default function StudentPeerReviewPage() {
-  const router = useRouter();
+  const uiText=useUiText();
+  const [loadError,setLoadError] = useState(false);
   const [groups, setGroups] = useState<PeerGroup[]>([]);
   const [loading, setLoading] = useState(true);
   // 每份待评的分值/维度/评语（key = `${assignment_id}:${question_id}:${reviewee_id}`）
@@ -65,8 +68,10 @@ export default function StudentPeerReviewPage() {
     try {
       const res = await apiFetch('/api/student/peer-review');
       const json = await res.json();
-      if (json.success) setGroups(json.data || []);
-    } catch (e) { console.error(e); }
+      if (!res.ok || !json.success) throw new Error();
+      setGroups(json.data || []);
+      setLoadError(false);
+    } catch { setLoadError(true); }
     finally { setLoading(false); }
   }, []);
 
@@ -75,8 +80,8 @@ export default function StudentPeerReviewPage() {
   const submitReview = async (t: PeerTarget) => {
     const key = `${t.assignment_id}:${t.question_id}:${t.reviewee_id}`;
     const scoreVal = Number(scores[key]);
-    if (!Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > t.full_score) {
-      toast.error(`请为 ${t.peer_label} 提供一个 0~${fmt(t.full_score)} 的互评分`);
+    if (!scores[key]?.trim() || !Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > t.full_score) {
+      toast.error(localMessage(`请为 ${t.peer_label} 提供一个 0~${fmt(t.full_score)} 的互评分`));
       return;
     }
     setSubmittingKey(key);
@@ -100,13 +105,13 @@ export default function StudentPeerReviewPage() {
       });
       const json = await res.json();
       if (json.success) {
-        toast.success(`已提交对 ${t.peer_label} 的互评`);
+        toast.success(localMessage(`已提交对 ${t.peer_label} 的互评`));
         await fetchData(); // 重新拉取（已评的待办消失）
       } else {
-        toast.error(json.error || '提交失败');
+        toast.error(localMessage(json.error || '提交失败'));
       }
     } catch {
-      toast.error('网络错误');
+      toast.error(localMessage('网络错误'));
     } finally {
       setSubmittingKey(null);
     }
@@ -114,8 +119,8 @@ export default function StudentPeerReviewPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh] text-slate-400">
-        <Loader2 className="w-6 h-6 animate-spin mr-2" /> 加载中...
+      <div className="flex items-center justify-center min-h-[60vh] text-muted-foreground">
+        <Loader2 className="w-6 h-6 animate-spin mr-2" /> <UiLabel>加载中...</UiLabel>
       </div>
     );
   }
@@ -123,33 +128,16 @@ export default function StudentPeerReviewPage() {
   const pendingGroups = groups.filter((g) => g.targets.length > 0);
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
+    <PageFrame>
       {/* 归属「我的作业」高亮 */}
       <SetActiveNav href="/student/assignments" />
-      <div className="flex items-center gap-4">
-        <BackButton />
-        <div className="flex-1">
-          <h1 className="page-title flex items-center gap-2">
-            <Users className="w-6 h-6 text-teal-600" /> 生生互评
-          </h1>
-          <p className="text-sm text-slate-500">
-            匿名互评同学的作答，结果作为「互评参考」展示，不影响你的官方成绩（老师批改成绩为准）。
-          </p>
-        </div>
-      </div>
-
-      {/* 盲评提示 */}
-      <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-700">
-        <ShieldCheck className="w-4 h-4 shrink-0" />
-        <span>默认匿名（同学A/同学B），请客观公正地给出评价与评分，并在评语中点明可改进之处。</span>
-      </div>
-
-      {pendingGroups.length === 0 ? (
+      <AssignmentHeading title={uiText("生生互评")} description={uiText("对照参考要点，写出同学做得好的地方和具体改进建议。互评分仅供参考。")}/>
+      {loadError ? <Card className="items-center py-10"><p role="alert"><UiLabel>互评任务加载失败</UiLabel></p><Button onClick={fetchData}><UiLabel>重试</UiLabel></Button></Card> : pendingGroups.length === 0 ? (
         <Card className="py-0">
           <CardContent className="p-12 text-center">
             <MessageSquare className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-            <p className="text-slate-500">当前没有待互评的作业</p>
-            <p className="text-sm text-slate-400 mt-1">当老师开启互评且你提交作业后，这里会出现同学的作答供你评价</p>
+            <p className="text-slate-500"><UiLabel>当前没有待互评的作业</UiLabel></p>
+            <p className="text-sm text-muted-foreground mt-1"><UiLabel>当老师开启互评且你提交作业后，这里会出现同学的作答供你评价</UiLabel></p>
           </CardContent>
         </Card>
       ) : (
@@ -161,46 +149,46 @@ export default function StudentPeerReviewPage() {
                 <BookOpen className="w-3 h-3" /> {grp.assignment.course_name}
               </Badge>
               <Badge className="text-xs bg-teal-50 text-teal-700 border-teal-200">
-                <Users className="w-3 h-3 mr-1" /> {grp.targets.length} 个待评
+                <Users className="w-3 h-3 mr-1" /> {grp.targets.length} <UiLabel>项待评 ·</UiLabel> <UiLabel>{grp.config.reveal_name ? "显示姓名" : "匿名互评"}</UiLabel>
               </Badge>
             </div>
 
             {grp.targets.map((t) => {
               const key = `${t.assignment_id}:${t.question_id}:${t.reviewee_id}`;
               return (
-                <Card key={`${t.question_id}:${t.reviewee_id}`} className="border-slate-200/80 shadow-sm py-0">
+                <Card key={`${t.question_id}:${t.reviewee_id}`} className="py-0">
                   <CardContent className="p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 text-white text-sm font-bold flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg bg-primary text-white text-sm font-bold flex items-center justify-center shrink-0">
                             {grp.targets.indexOf(t) + 1}
                           </span>
                           <span className="font-semibold text-teal-700">{t.peer_label}</span>
-                          <Badge variant="outline" className="text-xs">{typeLabels[t.question_type] || '其他'}</Badge>
-                          <span className="text-xs text-slate-400">满分 {fmt(t.full_score)}</span>
-                          {t.reviewee_name && <Badge className="text-xs bg-indigo-50 text-indigo-700">{t.reviewee_name}</Badge>}
+                          <Badge variant="outline" className="text-xs"><UiLabel>{typeLabels[t.question_type] || '其他'}</UiLabel></Badge>
+                          <span className="text-xs text-muted-foreground"><UiLabel>满分</UiLabel> {fmt(t.full_score)}</span>
+                          {t.reviewee_name && <Badge className="text-xs bg-primary/5 text-primary">{t.reviewee_name}</Badge>}
                         </div>
                         <p className="text-sm text-slate-700 mt-2 whitespace-pre-wrap">{t.content}</p>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
-                      <div className="rounded-lg border border-green-200 bg-green-50 p-2">
-                        <p className="text-xs text-green-700 font-medium mb-1">参考要点</p>
-                        <p className="text-sm text-green-800 whitespace-pre-wrap">{t.reference_answer || '—'}</p>
+                      <div className="rounded-lg border border-border bg-muted/50 p-3">
+                        <p className="text-xs text-green-700 font-medium mb-1"><UiLabel>参考要点</UiLabel></p>
+                        <p className="text-sm text-foreground whitespace-pre-wrap">{t.reference_answer || '—'}</p>
                       </div>
-                      <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2">
-                        <p className="text-xs text-indigo-700 font-medium mb-1">{t.peer_label} 的作答</p>
-                        <p className="text-sm text-slate-700 whitespace-pre-wrap">{t.student_answer || '（未作答）'}</p>
+                      <div className="rounded-lg border border-border p-3">
+                        <p className="text-xs text-primary font-medium mb-1">{t.peer_label} <UiLabel>的作答</UiLabel></p>
+                        <p className="text-sm text-slate-700 whitespace-pre-wrap">{t.student_answer || <UiLabel>（未作答）</UiLabel>}</p>
                       </div>
                     </div>
 
                     {/* 评分输入 */}
                     <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                      <span className="text-sm text-slate-500">互评分</span>
+                      <span className="text-sm text-slate-500"><UiLabel>互评分</UiLabel></span>
                       <Input
-                        type="number"
+                        type="number" aria-label={uiText("互评分")}
                         className="w-20 h-9 text-center"
                         min={0}
                         max={t.full_score}
@@ -209,7 +197,7 @@ export default function StudentPeerReviewPage() {
                         value={scores[key] || ''}
                         onChange={(e) => setScores((p) => ({ ...p, [key]: e.target.value }))}
                       />
-                      <span className="text-xs text-slate-400">/ {fmt(t.full_score)}</span>
+                      <span className="text-xs text-muted-foreground">/ {fmt(t.full_score)}</span>
                     </div>
 
                     {/* 维度滑块（可选） */}
@@ -217,10 +205,10 @@ export default function StudentPeerReviewPage() {
                       const d = dims[key] || {};
                       return (
                         <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2 rounded-lg border border-slate-200 p-3">
-                          <p className="text-xs text-slate-400 md:col-span-2">四维度量化（0~100，可选，用于汇总互评画像）</p>
+                          <p className="text-xs text-muted-foreground md:col-span-2"><UiLabel>四维度量化（0~100，可选，用于汇总互评画像）</UiLabel></p>
                           {DIMENSIONS.map((dm) => (
-                            <label key={dm.key} className="flex items-center gap-2 text-sm" title={dm.hint}>
-                              <span className="w-24 text-slate-600 shrink-0">{dm.label}</span>
+                            <label key={dm.key} className="flex items-center gap-2 text-sm" title={uiText(dm.hint)}>
+                              <span className="w-24 text-slate-600 shrink-0"><UiLabel>{dm.label}</UiLabel></span>
                               <input
                                 type="range" min={0} max={100} value={d[dm.key] ?? 0}
                                 onChange={(e) => setDims((p) => ({ ...p, [key]: { ...(p[key] || {}), [dm.key]: Number(e.target.value) } }))}
@@ -246,11 +234,11 @@ export default function StudentPeerReviewPage() {
                       <Button
                         size="sm"
                         className="bg-teal-600 hover:bg-teal-700 gap-1"
-                        disabled={submittingKey === key}
+                        disabled={!!submittingKey}
                         onClick={() => submitReview(t)}
                       >
                         {submittingKey === key ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                        提交互评
+                        <UiLabel>提交互评</UiLabel>
                       </Button>
                     </div>
                   </CardContent>
@@ -260,6 +248,6 @@ export default function StudentPeerReviewPage() {
           </div>
         ))
       )}
-    </div>
+    </PageFrame>
   );
 }

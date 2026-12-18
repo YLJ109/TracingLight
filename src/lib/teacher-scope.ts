@@ -1,3 +1,4 @@
+import { selectedCourseMember } from '@/lib/course-access';
 /**
  * 教师数据归属范围（跨租户隔离）
  *
@@ -32,11 +33,9 @@ export async function getTeacherClassIds(teacherId: number): Promise<number[]> {
 /** 当前教师的学生 ID（授课班级下的在册学生） */
 export async function getTeacherStudentIds(teacherId: number): Promise<number[]> {
   const db = getDb();
-  const classIds = await getTeacherClassIds(teacherId);
-  if (classIds.length === 0) return [];
-  const rows = await db.select({ id: user.id })
-    .from(user)
-    .where(and(eq(user.role, 'student'), inArray(user.class_id, classIds)))
+  const rows = await db.selectDistinct({ id: user.id })
+    .from(user).innerJoin(course,eq(user.class_id,course.class_id))
+    .where(and(eq(course.teacher_id,teacherId),eq(user.role,'student'),eq(user.is_active,true),selectedCourseMember()))
     .execute();
   return rows.map((r) => r.id);
 }
@@ -69,4 +68,16 @@ export async function isClassInTeacherScope(teacherId: number, classId: number):
 /** 作业是否属于当前教师（作业课程 ∈ 授课课程） */
 export async function isAssignmentInTeacherScope(teacherId: number, assignmentId: number): Promise<boolean> {
   return (await getTeacherAssignmentIds(teacherId)).includes(assignmentId);
+}
+
+/** Validate the actual roster in one query, including multi-class teachers. */
+export function canGradeRoster(teacherId: number, assignmentId: number, ids: number[]) {
+  if (!ids.length) return false;
+  const rows = getDb().select({ id: user.id }).from(assignment)
+    .innerJoin(course, eq(course.id, assignment.course_id))
+    .innerJoin(user, eq(user.class_id, course.class_id))
+    .where(and(selectedCourseMember(),eq(assignment.id, assignmentId), eq(assignment.teacher_id, teacherId),
+      eq(course.teacher_id, teacherId), eq(user.role, 'student'), eq(user.is_active, true),
+      inArray(user.id, ids))).all();
+  return rows.length === new Set(ids).size;
 }

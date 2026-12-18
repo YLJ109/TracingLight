@@ -1,3 +1,6 @@
+import { studentCourseIds } from '@/lib/course-access';
+import { visibleGrades } from '@/lib/visible-errors';
+import { visibleErrors } from '@/lib/visible-errors';
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/storage/database/db";
 import { requireAuth } from "@/lib/server-auth";
@@ -28,17 +31,9 @@ export async function GET(request: NextRequest) {
 
     const db = getDb();
 
-    // 学生班级（用于收敛课程范围）
-    const stu = (await db.select({ class_id: user.class_id }).from(user).where(eq(user.id, studentId)).limit(1).execute())[0];
-    const classId = stu?.class_id ?? null;
-
-    // 课程（本班级课程）
-    const courses = (classId != null
-      ? await db.select({ id: course.id, name: course.name, short_name: course.short_name })
-          .from(course).where(eq(course.class_id, classId)).orderBy(course.id).execute()
-      : await db.select({ id: course.id, name: course.name, short_name: course.short_name })
-          .from(course).orderBy(course.id).execute()
-    );
+    const courses = await db.select({ id: course.id, name: course.name, short_name: course.short_name })
+      .from(course).where(inArray(course.id,studentCourseIds(studentId))).orderBy(course.id).execute();
+    if (courseId!==null && !courses.some(c=>c.id===courseId)) return NextResponse.json({error:'课程不可用'},{status:403});
     const courseIds = courses.map((c) => c.id);
     const courseMap = new Map(courses.map((c) => [c.id, c]));
 
@@ -80,7 +75,7 @@ export async function GET(request: NextRequest) {
       error_type: errorBook.error_type,
       review_status: errorBook.review_status,
       next_review_at: errorBook.next_review_at,
-    }).from(errorBook).where(eq(errorBook.student_id, studentId)).execute();
+    }).from(errorBook).where(visibleErrors(studentId)).execute();
     const errQIds = [...new Set(errorRows.map((e) => e.question_id).filter(Boolean))];
     const errQMap = new Map<number, { content: string; difficulty: string | null }>();
     if (errQIds.length > 0) {
@@ -102,7 +97,7 @@ export async function GET(request: NextRequest) {
       full_score: gradingTask.full_score,
       completed_at: gradingTask.completed_at,
     }).from(gradingTask)
-      .where(and(eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
+      .where(and(visibleGrades(studentId), eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed')))
       .execute();
 
     // 学习投入（真实行为日志）
@@ -253,9 +248,7 @@ export async function GET(request: NextRequest) {
       ? await db.select().from(examSchedule)
           .where(and(examScope, gte(examSchedule.exam_date, today)))
           .orderBy(asc(examSchedule.exam_date)).execute()
-      : await db.select().from(examSchedule)
-          .where(gte(examSchedule.exam_date, today))
-          .orderBy(asc(examSchedule.exam_date)).execute();
+      : [];
     const upcomingExams = examScheduleData.map((e) => ({
       id: e.id,
       title: e.exam_name,

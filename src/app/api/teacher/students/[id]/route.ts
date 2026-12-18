@@ -12,10 +12,9 @@ import {
   assignment,
   question,
   knowledgePoint,
-  course,
   classInfo,
 } from '@/storage/database/shared/schema';
-import { isStudentInTeacherScope } from '@/lib/teacher-scope';
+import { teacherStudentScope } from '@/services/teacher-student-scope';
 
 export async function GET(
   request: NextRequest,
@@ -47,8 +46,8 @@ export async function GET(
       return NextResponse.json({ error: '学生不存在' }, { status: 404 });
     }
 
-    // 跨租户隔离：校验该学生属于当前教师授课班级，杜绝越权查看他人学生
-    if (!await isStudentInTeacherScope(authUser.userId, studentId)) {
+    const scope = teacherStudentScope(authUser.userId, studentId);
+    if (!scope) {
       return NextResponse.json({ error: '学生不在您的授课范围内' }, { status: 403 });
     }
 
@@ -62,75 +61,34 @@ export async function GET(
       className = classRow?.name || '';
     }
 
-    // 2. 所有批改记录
-    const gradings = await db.select().from(gradingTask)
-      .where(eq(gradingTask.student_id, studentId))
-      .orderBy(desc(gradingTask.created_at))
-      .execute();
-
-    // 3. 错题本
-    const errors = await db.select().from(errorBook)
-      .where(eq(errorBook.student_id, studentId))
-      .orderBy(desc(errorBook.created_at))
-      .execute();
-
-    // 4. 知识掌握度
-    const mastery = await db.select().from(knowledgeMasteryLog)
-      .where(eq(knowledgeMasteryLog.student_id, studentId))
-      .orderBy(desc(knowledgeMasteryLog.recorded_at))
-      .execute();
-
-    // 5. 作答记录
-    const answers = await db.select().from(answer)
-      .where(eq(answer.student_id, studentId))
-      .orderBy(desc(answer.created_at))
-      .execute();
-
-    // ===== 批量获取关联数据 =====
-
-    // Collect all unique assignment IDs from gradings, errors, answers
-    const assignmentIds = [
-      ...new Set<number>([
-        ...gradings.map((g) => g.assignment_id),
-        ...(errors.map((e) => e.assignment_id).filter((id): id is number => !!id)),
-        ...answers.map((a) => a.assignment_id),
-      ]),
-    ];
-
-    // Fetch assignments in batch
-    const assignmentsMap = new Map<number, typeof assignment.$inferSelect>();
-    if (assignmentIds.length > 0) {
-      const asgns = await db.select().from(assignment)
-        .where(inArray(assignment.id, assignmentIds))
-        .execute();
-      asgns.forEach((a) => assignmentsMap.set(a.id, a));
-    }
-
-    // Collect course IDs from assignments
-    const courseIds = [...new Set(
-      [...assignmentsMap.values()].map((a) => a.course_id),
-    )];
-    const coursesMap = new Map<number, string>();
-    if (courseIds.length > 0) {
-      const crs = await db.select({ id: course.id, name: course.name })
-        .from(course)
-        .where(inArray(course.id, courseIds))
-        .execute();
-      crs.forEach((c) => coursesMap.set(c.id, c.name));
-    }
+    const coursesMap = new Map(scope.courses.map(c => [c.id, c.name]));
+    const works = db.select().from(assignment).where(inArray(assignment.id, scope.works)).all();
+    const assignmentsMap = new Map(works.map(a => [a.id, a]));
+    const submitted = db.select({ id:answer.id, assignmentId:answer.assignment_id }).from(answer)
+      .where(and(eq(answer.student_id, studentId), inArray(answer.assignment_id, scope.works),
+        eq(answer.is_submitted, true), eq(answer.returned, false))).all();
+    const submittedIds = new Set(submitted.map(row => row.assignmentId));
+    const grades = db.select().from(gradingTask)
+      .where(and(eq(gradingTask.student_id, studentId), inArray(gradingTask.assignment_id, scope.works),
+        inArray(gradingTask.answer_id, submitted.map(row => row.id))))
+      .orderBy(desc(gradingTask.created_at), desc(gradingTask.id)).all();
+    const gradings = grades.map(g => ({...g, total_score:g.teacher_override_score ?? g.total_score}));
+    const errors = db.select().from(errorBook).where(scope.errors).orderBy(desc(errorBook.created_at)).all();
+    const mastery = db.select().from(knowledgeMasteryLog)
+      .where(and(eq(knowledgeMasteryLog.student_id, studentId), inArray(knowledgeMasteryLog.knowledge_point_id, scope.points)))
+      .orderBy(desc(knowledgeMasteryLog.recorded_at)).all();
 
     // Collect question IDs
     const questionIds = [
       ...new Set<number>([
         ...gradings.map((g) => g.question_id),
         ...(errors.map((e) => e.question_id).filter((id): id is number => !!id)),
-        ...answers.map((a) => a.question_id),
       ]),
     ];
     const questionsMap = new Map<number, typeof question.$inferSelect>();
     if (questionIds.length > 0) {
       const qs = await db.select().from(question)
-        .where(inArray(question.id, questionIds))
+        .where(and(inArray(question.id, questionIds), inArray(question.course_id, scope.courseIds)))
         .execute();
       qs.forEach((q) => questionsMap.set(q.id, q));
     }
@@ -147,7 +105,7 @@ export async function GET(
     const kpMap = new Map<number, typeof knowledgePoint.$inferSelect>();
     if (kpIds.length > 0) {
       const kps = await db.select().from(knowledgePoint)
-        .where(inArray(knowledgePoint.id, kpIds))
+        .where(and(inArray(knowledgePoint.id, kpIds), inArray(knowledgePoint.course_id, scope.courseIds)))
         .execute();
       kps.forEach((kp) => kpMap.set(kp.id, kp));
     }
@@ -326,7 +284,7 @@ export async function GET(
       logicCompleteness: dimAvg('logic_completeness') ?? radarFallback,
       expressionClarity: dimAvg('expression_clarity') ?? radarFallback,
       expansionAbility: dimAvg('expansion') ?? radarFallback,
-      completionRate: assignmentStats.length > 0 ? Math.round((assignmentStats.filter((a: any) => a.status === 'completed').length / assignmentStats.length) * 100) : 0,
+      completionRate: works.length ? Math.round(submittedIds.size / works.length * 100) : 0,
       errorResolutionRate: errors.length > 0 ? Math.round((errors.filter((e) => e.review_status === 'mastered').length / errors.length) * 100) : 0,
     };
 

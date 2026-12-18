@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuthWithStatus } from '@/lib/server-auth';
-import { isStudentInTeacherScope } from '@/lib/teacher-scope';
+import { teacherStudentScope } from '@/services/teacher-student-scope';
 import { parseIntSafe, validationErrorResponse } from '@/lib/validation';
 import { computeParticipationScore } from '@/services/participation.service';
 
@@ -16,12 +16,12 @@ export async function GET(
     if (!parsed.valid) return validationErrorResponse(parsed.error!);
     const studentId = parsed.value!;
 
-    // 跨租户隔离：仅允许查看自己授课范围内的学生
-    if (!await isStudentInTeacherScope(authUser.userId, studentId)) {
+    const scope = teacherStudentScope(authUser.userId, studentId);
+    if (!scope) {
       return NextResponse.json({ error: '学生不在您的授课范围内' }, { status: 403 });
     }
 
-    const score = await computeParticipationScore(studentId);
+    const score = await computeParticipationScore(studentId, authUser.userId);
     return NextResponse.json({ success: true, data: score });
   } catch (e) {
     if (e && typeof (e as { status?: number }).status === 'number') return e as NextResponse;

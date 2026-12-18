@@ -30,11 +30,28 @@ function buildShingles(text: string, shingleLen = 4): Set<string> {
 export function similarity(a: string, b: string, shingleLen = 4): number {
   const sa = buildShingles(a, shingleLen);
   const sb = buildShingles(b, shingleLen);
+  return shingleSimilarity(sa,sb);
+}
+
+function shingleSimilarity(sa:Set<string>,sb:Set<string>) {
   if (sa.size === 0 || sb.size === 0) return 0;
   let inter = 0;
   for (const s of sa) if (sb.has(s)) inter++;
   const union = sa.size + sb.size - inter;
   return union === 0 ? 0 : inter / union;
+}
+
+// 提交时只比对本人和其他同学，避免把两位同学之间的相似度记到提交者名下。
+export function submissionSimilarity(mine:string, peers:string[]) {
+  if (normalize(mine).length < 8) return 0;
+  const own = buildShingles(mine);
+  let max = 0;
+  for (const other of peers) {
+    if (normalize(other).length < 8) continue;
+    max = Math.max(max,shingleSimilarity(own,buildShingles(other)));
+    if (max===1) break;
+  }
+  return max;
 }
 
 export interface PlagiarismPair {
@@ -111,7 +128,7 @@ export function assessSuspicious(input: {
     reasons.push(`切屏/失焦次数过多（${input.blur_count} 次）`);
   }
   if (input.max_similarity != null && input.similar_threshold != null && input.max_similarity >= input.similar_threshold) {
-    reasons.push(`与他班同学答案相似度过高（${Math.round(input.max_similarity * 100)}%）`);
+    reasons.push(`与其他同学答案相似度过高（${Math.round(input.max_similarity * 100)}%）`);
   }
   return { flag: reasons.length > 0, reason: reasons.join('；') || undefined };
 }

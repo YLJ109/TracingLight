@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      DATABASE_PATH: ./data/ci.db
+      JWT_SECRET: ci-only-not-a-production-key-00000
+      AI_PROVIDER: legacy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm validate
+      - run: node --import tsx --test tests/ai-core.test.ts tests/student-workflows.test.ts tests/lan-gateway.test.cjs
+      - run: pnpm build
+      - run: pnpm seed --if-missing
+      - run: node tests/production-start-smoke.mjs
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: docker-ci-only-not-a-production-secret
+      TL_ENABLE_DEMO_LOGIN: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --wait
+      - run: curl --fail --silent http://127.0.0.1:5000/ --output /dev/null
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down --volumes

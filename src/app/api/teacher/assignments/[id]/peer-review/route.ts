@@ -1,9 +1,10 @@
+import { canAccessCourse, courseStudentIds } from '@/lib/course-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { eq, and, inArray, desc } from 'drizzle-orm';
 import {
-  assignment, peerReview, user, question, answer, course,
+  assignment, peerReview, user, question, answer,
 } from '@/storage/database/shared/schema';
 import { parsePeerConfig } from '@/lib/peer-review';
 
@@ -28,33 +29,23 @@ export async function GET(
       .where(eq(assignment.id, assignmentId)).limit(1).execute();
     const asgn = asgnRows[0] || null;
     if (!asgn) return NextResponse.json({ error: '作业不存在' }, { status: 404 });
-    if (asgn.teacher_id !== authUser.userId) {
+    if (asgn.teacher_id !== authUser.userId || !await canAccessCourse(authUser, asgn.course_id)) {
       return NextResponse.json({ error: '无权访问该作业' }, { status: 403 });
     }
 
     const config = parsePeerConfig(asgn.peer_review);
 
-    // 提交人数统计
-    const courseRows = await db.select({ class_id: course.class_id })
-      .from(course).where(eq(course.id, asgn.course_id)).execute();
-    const courseRow = courseRows[0] || null;
-    const submittedRows = await db.select({ student_id: answer.student_id })
-      .from(answer)
-      .where(and(eq(answer.assignment_id, assignmentId), eq(answer.is_submitted, true)))
-      .groupBy(answer.student_id).execute();
-    const totalRows = courseRow?.class_id
-      ? await db.select({ id: user.id }).from(user)
-          .where(and(eq(user.role, 'student'), eq(user.class_id, courseRow.class_id))).execute()
-      : [];
-    const submissions = {
-      submitted: submittedRows.length,
-      total: totalRows.length,
-    };
+    const roster = courseStudentIds(asgn.course_id);
+    const submittedRows = db.selectDistinct({ id: answer.student_id }).from(answer)
+      .where(and(eq(answer.assignment_id, assignmentId), eq(answer.is_submitted, true), eq(answer.returned, false),
+        inArray(answer.student_id, roster))).all();
+    const submissions = { submitted: submittedRows.length, total: roster.all().length };
 
-    // 全部互评记录
-    const reviewRows = await db.select().from(peerReview)
-      .where(eq(peerReview.assignment_id, assignmentId))
-      .orderBy(desc(peerReview.created_at)).execute();
+    // 历史互评保留在库中，统计和名单只展示双方仍在课内的记录。
+    const reviewRows = db.select().from(peerReview)
+      .where(and(eq(peerReview.assignment_id, assignmentId),
+        inArray(peerReview.reviewer_id, roster), inArray(peerReview.reviewee_id, roster)))
+      .orderBy(desc(peerReview.created_at)).all();
 
     const userIds = [...new Set(reviewRows.flatMap((r) => [r.reviewer_id, r.reviewee_id]))];
     const userMap = new Map<number, string>();
@@ -67,7 +58,7 @@ export async function GET(
     const qMap = new Map<number, { content: string; question_type: string }>();
     if (qIds.length > 0) {
       const qs = await db.select({ id: question.id, content: question.content, question_type: question.question_type })
-        .from(question).where(inArray(question.id, qIds)).execute();
+        .from(question).where(and(inArray(question.id, qIds), eq(question.course_id, asgn.course_id))).execute();
       qs.forEach((q) => qMap.set(q.id, { content: q.content, question_type: q.question_type }));
     }
 
@@ -108,7 +99,7 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      data: { config, submissions, reviews, peerScores },
+      data: { assignment_title:asgn.title, config, submissions, reviews, peerScores },
     });
   } catch (e) {
     if (e && typeof (e as { status?: number }).status === 'number') return e as NextResponse;
@@ -132,7 +123,7 @@ export async function PUT(
       .where(eq(assignment.id, assignmentId)).limit(1).execute();
     const asgn = asgnRows[0] || null;
     if (!asgn) return NextResponse.json({ error: '作业不存在' }, { status: 404 });
-    if (asgn.teacher_id !== authUser.userId) {
+    if (asgn.teacher_id !== authUser.userId || !await canAccessCourse(authUser, asgn.course_id)) {
       return NextResponse.json({ error: '无权访问该作业' }, { status: 403 });
     }
 

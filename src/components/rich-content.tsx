@@ -7,6 +7,7 @@
  * - 纯文本（按原文展示，保留换行）
  * 用于错题本、批改对比、答案展示等场景。
  */
+import { Label as UiLabel } from '@/i18n/locale';
 import { memo } from 'react';
 import 'highlight.js/styles/github.css';
 import { isRichHTML, renderRichContent } from '@/lib/rich-text';
@@ -37,7 +38,7 @@ function RichContentInner({ content, className }: RichContentProps) {
       />
     );
   }
-  return <span className={`whitespace-pre-wrap ${className || ''}`}>{text}</span>;
+  return <span className={`whitespace-pre-wrap ${className || ''}`}><UiLabel>{text}</UiLabel></span>;
 }
 
 export const RichContent = memo(RichContentInner);

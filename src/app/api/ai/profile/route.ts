@@ -1,3 +1,4 @@
+import { visibleErrors } from '@/lib/visible-errors';
 import { NextRequest, NextResponse } from "next/server";
 import { createAIClient, HeaderUtils, invokeStructured } from "@/lib/ai/client";
 import { PROFILER_SYSTEM_PROMPT, buildProfilerPrompt } from "@/lib/ai/prompts/profiler";
@@ -76,7 +77,7 @@ export async function POST(request: NextRequest) {
       knowledge_point_id: errorBook.knowledge_point_id,
     })
       .from(errorBook)
-      .where(eq(errorBook.student_id, student_id))
+      .where(visibleErrors(student_id))
       .execute();
 
     // 批量获取知识点名称
@@ -134,7 +135,7 @@ export async function POST(request: NextRequest) {
 
     // 6. 调用 AI 学情分析
     const customHeaders = HeaderUtils.extractForwardHeaders(request.headers);
-    const client = await createAIClient(customHeaders);
+    const client = await createAIClient(customHeaders,{feature:'profile',actor:userAuth});
 
     const prompt = buildProfilerPrompt({
       studentName: student.real_name,

@@ -1,9 +1,10 @@
+import { courseStudentIds } from '@/lib/course-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, and, inArray } from 'drizzle-orm';
-import { user } from '@/storage/database/shared/schema';
-import { getTeacherClassIds } from '@/lib/teacher-scope';
+import { user, course } from '@/storage/database/shared/schema';
+import { getTeacherStudentIds } from '@/lib/teacher-scope';
 
 export async function GET(request: NextRequest) {
   try {
@@ -14,13 +15,16 @@ export async function GET(request: NextRequest) {
     const level = searchParams.get('level');
 
     // 跨租户隔离：仅返回当前教师授课班级下的学生
-    const classIds = await getTeacherClassIds(authUser.userId);
-    const filters = [eq(user.role, 'student'), eq(user.is_active, true)];
-    if (classIds.length > 0) {
-      filters.push(inArray(user.class_id, classIds));
-    } else {
-      // 该教师无授课班级，返回空列表而非全部学生
-      return NextResponse.json({ success: true, data: [] });
+    const ids = await getTeacherStudentIds(authUser.userId);
+    const filters = [eq(user.role, 'student'), eq(user.is_active, true), inArray(user.id,ids)];
+    if (searchParams.has('course_id')) {
+      const courseId=Number(searchParams.get('course_id'));
+      if (!Number.isSafeInteger(courseId) || courseId<=0)
+        return NextResponse.json({error:'无效课程'},{status:400});
+      const own=db.select({classId:course.class_id}).from(course)
+        .where(and(eq(course.id,courseId),eq(course.teacher_id,authUser.userId))).get();
+      if (!own?.classId) return NextResponse.json({error:'无权查看此课程名单'},{status:403});
+      filters.push(inArray(user.id,courseStudentIds(courseId)));
     }
     if (level && level !== 'all') {
       filters.push(eq(user.student_level, level));

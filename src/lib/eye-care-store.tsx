@@ -39,34 +39,30 @@ export function EyeCareProvider({ children }: { children: React.ReactNode }) {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    const stored = localStorage.getItem("tracinglight_eyecare");
-    const storedWarmth = localStorage.getItem("tracinglight_eyecare_warmth");
-    const isOn = stored === "true";
-    const w = storedWarmth ? parseInt(storedWarmth, 10) : 50;
-    setEnabled(isOn);
-    setWarmthState(w);
-    applyWarmth(isOn, w);
+    try {
+      const stored = localStorage.getItem("tracinglight_eyecare_warmth");
+      const value = stored ? Number(stored) : 50;
+      setEnabled(localStorage.getItem("tracinglight_eyecare") === "true");
+      setWarmthState(Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 50);
+    } catch {
+      console.warn("无法读取护眼设置，使用默认值");
+    }
     setMounted(true);
   }, []);
 
-  const toggle = useCallback(() => {
-    setEnabled((prev) => {
-      const next = !prev;
-      localStorage.setItem("tracinglight_eyecare", String(next));
-      applyWarmth(next, warmth);
-      return next;
-    });
-  }, [warmth]);
+  useEffect(() => {
+    if (!mounted) return;
+    applyWarmth(enabled, warmth);
+    try {
+      localStorage.setItem("tracinglight_eyecare", String(enabled));
+      localStorage.setItem("tracinglight_eyecare_warmth", String(warmth));
+    } catch {
+      console.warn("护眼设置仅在当前页面生效");
+    }
+  }, [enabled, warmth, mounted]);
 
-  const setWarmth = useCallback((v: number) => {
-    setWarmthState(v);
-    localStorage.setItem("tracinglight_eyecare_warmth", String(v));
-    applyWarmth(enabled, v);
-  }, [enabled]);
-
-  if (!mounted) {
-    return <Ctx.Provider value={{ enabled: false, warmth: 50, toggle, setWarmth }}>{children}</Ctx.Provider>;
-  }
+  const toggle = useCallback(() => setEnabled(previous => !previous), []);
+  const setWarmth = setWarmthState;
 
   return <Ctx.Provider value={{ enabled, warmth, toggle, setWarmth }}>{children}</Ctx.Provider>;
 }

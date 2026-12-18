@@ -1,14 +1,15 @@
 'use client';
-import { apiFetch } from '@/lib/api-fetch';
-
-import { useState, useEffect, useCallback } from 'react';
+import { Label as UiLabel, useUiText } from '@/i18n/locale';
+import { CourseContext } from '@/components/course-context';
+import { Toolbar, ChoiceField, SearchField, Pager } from '@/components/ui/workspace';
+import { useWorkspaceData } from '@/hooks/use-workspace-data';
+import { Table,TableHeader,TableBody,TableRow,TableHead,TableCell } from '@/components/ui/table';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Search, Filter, Eye, TrendingUp, BookOpen, AlertTriangle } from 'lucide-react';
+import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from '@/components/ui/select';
+import { Filter,Eye } from 'lucide-react';
 
 const levelLabels: Record<string, { label: string; className: string }> = {
   top: { label: '学霸层', className: 'bg-blue-50 text-blue-700 border-blue-200' },
@@ -17,145 +18,111 @@ const levelLabels: Record<string, { label: string; className: string }> = {
 };
 
 export default function TeacherStudents() {
+  return <CourseContext view={CourseView}/>;
+}
+
+function CourseView({initialCourse}:{initialCourse:string}) {
+  const uiText=useUiText();
   const router = useRouter();
-  const [mounted, setMounted] = useState(false);
-  const [students, setStudents] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
 
-  useEffect(() => { setMounted(true); }, []);
-
-  const fetchStudents = useCallback(async () => {
-    try {
-      const [studentsRes, analyticsRes] = await Promise.all([
-        apiFetch('/api/teacher/students'),
-        apiFetch('/api/teacher/analytics'),
-      ]);
-      const studentsData = await studentsRes.json();
-      const analyticsData = await analyticsRes.json();
-
-      if (studentsData.success && analyticsData.success) {
-        const enriched = (studentsData.data || []).map((s: any) => {
-          const analytic = (analyticsData.data.students || []).find((a: any) => a.id === s.id);
-          return {
-            ...s,
-            avgScore: analytic?.avgScore || 0,
-            completedAssignments: analytic?.completedAssignments || 0,
-          };
-        });
-        setStudents(enriched);
-      }
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { fetchStudents(); }, [fetchStudents]);
-
-  if (!mounted) return null;
-
-  const filtered = students.filter((s: any) => {
+  const [page,setPage]=useState(1);
+  const scope=initialCourse?'?course_id='+initialCourse:'';
+  const roster=useWorkspaceData<{data:{id:number;real_name:string;username:string;student_level:string}[]}>('/api/teacher/students'+scope);
+  const scores=useWorkspaceData<{data:{students:{id:number;avgScore:number;completedAssignments:number}[]}}>('/api/teacher/analytics'+scope);
+  const catalogue=useWorkspaceData<{data:{id:number;name:string}[]}>('/api/teacher/courses');
+  const error=roster.error || scores.error || catalogue.error;
+  const loading=!roster.data || !scores.data || !catalogue.data;
+  const progress=new Map(scores.data?.data.students?.map(s=>[s.id,s]));
+  const students=(roster.data?.data??[]).map(s=>({...s,avgScore:progress.get(s.id)?.avgScore,
+    completedAssignments:progress.get(s.id)?.completedAssignments??0}));
+  const keyword=search.trim().toLowerCase();
+  const filtered = students.filter(s => {
     if (filter !== 'all' && s.student_level !== filter) return false;
-    if (search && !s.real_name.includes(search) && !s.username.includes(search)) return false;
+    if (keyword && !(s.real_name+" "+s.username).toLowerCase().includes(keyword)) return false;
     return true;
   });
 
-  const topCount = students.filter((s: any) => s.student_level === 'top').length;
-  const mediumCount = students.filter((s: any) => s.student_level === 'medium').length;
-  const weakCount = students.filter((s: any) => s.student_level === 'weak').length;
-
+  const current=Math.min(page,Math.ceil(filtered.length/15)||1);
   return (
-    <div className="space-y-6 animate-fade-in-up">
-
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center gap-4">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <Input
-                placeholder="搜索学生姓名或账号..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <Select value={filter} onValueChange={setFilter}>
+    <div className="space-y-4">
+      <Toolbar>
+        <ChoiceField label={uiText("教学课程")} value={initialCourse || 'all'} onChange={v=>router.replace('/teacher/students'+(v==='all'?'':'?course_id='+v))}
+          options={[{value:'all',label:'全部课程'},...(catalogue.data?.data??[]).map(c=>({value:String(c.id),label:c.name}))]}/>
+            <SearchField value={search} onChange={e=>{setPage(1);setSearch(e.target.value);}} placeholder={uiText("搜索学生姓名或账号")} />
+            <Select value={filter} onValueChange={v=>{setPage(1);setFilter(v);}}>
               <SelectTrigger className="w-[150px]">
                 <Filter className="w-4 h-4 mr-2" />
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">全部层级</SelectItem>
-                <SelectItem value="top">学霸层</SelectItem>
-                <SelectItem value="medium">勤奋中等层</SelectItem>
-                <SelectItem value="weak">提升层</SelectItem>
+                <SelectItem value="all"><UiLabel>全部层级</UiLabel></SelectItem>
+                <SelectItem value="top"><UiLabel>学霸层</UiLabel></SelectItem>
+                <SelectItem value="medium"><UiLabel>勤奋中等层</UiLabel></SelectItem>
+                <SelectItem value="weak"><UiLabel>提升层</UiLabel></SelectItem>
               </SelectContent>
             </Select>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {loading ? (
+        <Button variant="ghost" onClick={()=>{setSearch('');setFilter('all');setPage(1);}}><UiLabel>重置</UiLabel></Button>
+        <Button className="ml-auto" variant="outline" onClick={()=>{void roster.refresh();void scores.refresh();void catalogue.refresh();}}><UiLabel>刷新</UiLabel></Button>
+      </Toolbar>
+      {error?<p role="alert"><UiLabel>{error}</UiLabel><UiLabel>，请刷新重试</UiLabel></p>:loading ? (
             <div className="flex items-center justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600" />
             </div>
           ) : (
-            <div className="rounded-lg border overflow-x-auto">
-              <table className="w-full min-w-[600px]">
-                <thead>
-                  <tr className="border-b bg-slate-50">
-                    <th className="text-left p-3 text-xs font-medium text-slate-500">学生</th>
-                    <th className="text-left p-3 text-xs font-medium text-slate-500">分层标签</th>
-                    <th className="text-left p-3 text-xs font-medium text-slate-500">综合评分</th>
-                    <th className="text-left p-3 text-xs font-medium text-slate-500">完成作业</th>
-                    <th className="text-left p-3 text-xs font-medium text-slate-500">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((student: any) => (
-                    <tr key={student.id} className="border-b last:border-0 hover:bg-slate-50 transition-colors">
-                      <td className="p-3">
+            <div className="rounded-xl border overflow-x-auto bg-card">
+              <Table className="w-full min-w-[600px]">
+                <TableHeader>
+                  <TableRow className="border-b bg-slate-50">
+                    <TableHead className="text-left p-3 text-xs font-medium text-slate-500"><UiLabel>学生</UiLabel></TableHead>
+                    <TableHead className="text-left p-3 text-xs font-medium text-slate-500"><UiLabel>分层标签</UiLabel></TableHead>
+                    <TableHead className="text-left p-3 text-xs font-medium text-slate-500"><UiLabel>平均得分率</UiLabel></TableHead>
+                    <TableHead className="text-left p-3 text-xs font-medium text-slate-500"><UiLabel>完成作业</UiLabel></TableHead>
+                    <TableHead className="text-left p-3 text-xs font-medium text-slate-500"><UiLabel>操作</UiLabel></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+              {!filtered.length && <TableRow><TableCell colSpan={5} className="py-10 text-center text-muted-foreground"><UiLabel>没有匹配的学生</UiLabel></TableCell></TableRow>}
+              {filtered.slice((current-1)*15,current*15).map(student=>(
+                    <TableRow key={student.id} className="border-b last:border-0 hover:bg-slate-50 transition-colors">
+                      <TableCell className="p-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center text-white text-xs font-bold">
+                          <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-white text-xs font-bold">
                             {student.real_name?.[0] || '?'}
                           </div>
                           <div>
                             <p className="text-sm font-medium text-slate-800">{student.real_name}</p>
-                            <p className="text-xs text-slate-400">@{student.username}</p>
+                            <p className="text-xs text-muted-foreground">@{student.username}</p>
                           </div>
                         </div>
-                      </td>
-                      <td className="p-3">
+                      </TableCell>
+                      <TableCell className="p-3">
                         <Badge className={levelLabels[student.student_level]?.className || 'bg-slate-100'}>
-                          {levelLabels[student.student_level]?.label || '未分层'}
+                          <UiLabel>{levelLabels[student.student_level]?.label || '未分层'}</UiLabel>
                         </Badge>
-                      </td>
-                      <td className="p-3">
-                        <span className={`text-sm font-mono font-medium ${
-                          student.avgScore >= 75 ? 'text-green-600' :
-                          student.avgScore >= 60 ? 'text-amber-600' : 'text-red-600'
-                        }`}>
-                          {student.avgScore}分
-                        </span>
-                      </td>
-                      <td className="p-3 text-sm text-slate-600">{student.completedAssignments}次</td>
-                      <td className="p-3">
+                      </TableCell>
+                      <TableCell className="p-3">
+                    <span className="tabular-nums">{student.completedAssignments && student.avgScore!=null ? student.avgScore+'%' : '—'}</span>
+                      </TableCell>
+                      <TableCell className="p-3 text-sm text-slate-600">{student.completedAssignments}<UiLabel>次</UiLabel></TableCell>
+                      <TableCell className="p-3">
                         <Button
                           variant="outline"
                           size="sm"
                           className="text-xs border-teal-200 text-teal-700 hover:bg-teal-50"
                           onClick={() => router.push(`/teacher/students/${student.id}`)}
                         >
-                          <Eye className="w-3 h-3 mr-1" /> 学情详情
+                          <Eye className="w-3 h-3 mr-1" /> <UiLabel>学情详情</UiLabel>
                         </Button>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
-        </CardContent>
-      </Card>
+      {!loading && !error && <Pager size={15} page={current} total={filtered.length} onChange={setPage}/>}
     </div>
   );
 }

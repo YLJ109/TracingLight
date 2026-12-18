@@ -1,3 +1,4 @@
+import { visibleGrades } from '@/lib/visible-errors';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
         total_score: sql<number>`COALESCE(${gradingTask.teacher_override_score}, ${gradingTask.total_score})`,
       })
         .from(gradingTask)
-        .where(and(
+        .where(and(visibleGrades(studentId),
           eq(gradingTask.student_id, studentId),
           inArray(gradingTask.knowledge_point_id, courseKpIds)
         ))

@@ -1,6 +1,6 @@
 import { getDb } from '@/storage/database/db';
 import { knowledgeMasteryLog } from '@/storage/database/shared/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, desc } from 'drizzle-orm';
 
 /**
  * 作业批改结果 → 知识点掌握度回写
@@ -22,24 +22,24 @@ export function blendRate(oldRate: number, thisRate: number, weight = 0.3): numb
 }
 
 /**
- * 幂等回写：以某次（确认后的）得分率平滑进该学生该知识点的历史掌握度。
+ * 由调用方保证每次批改只处理一次。以某次（确认后的）得分率平滑进该学生该知识点的历史掌握度。
  * 仅在批改完成后调用即可，无需额外调度；内部不做 saveDb，交由调用方统一落库。
  */
-export async function syncMasteryFromGrading(opts: {
+export function syncMasteryFromGrading(opts: {
   studentId: number;
   knowledgePointId: number | null | undefined;
   score: number;
   fullScore: number;
   isCorrect: boolean;
-}): Promise<void> {
+}): void {
   if (!opts.knowledgePointId) return;
   if (!Number.isFinite(opts.score) || !Number.isFinite(opts.fullScore)) return;
 
   const db = getDb();
-  const today = new Date().toISOString().split('T')[0];
+  const today = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
   const thisRate = scoreToMastery(opts.score, opts.fullScore);
 
-  const row = (await db
+  const row = db
     .select({
       id: knowledgeMasteryLog.id,
       mastery_rate: knowledgeMasteryLog.mastery_rate,
@@ -50,32 +50,19 @@ export async function syncMasteryFromGrading(opts: {
       eq(knowledgeMasteryLog.student_id, opts.studentId),
       eq(knowledgeMasteryLog.knowledge_point_id, opts.knowledgePointId),
     ))
+    .orderBy(desc(knowledgeMasteryLog.recorded_at),desc(knowledgeMasteryLog.id))
     .limit(1)
-    .execute())[0];
+    .get();
 
-  try {
-    if (row) {
-      // 与练习口径一致：历史占 0.7，本次表现占 0.3
-      const newRate = blendRate(row.mastery_rate || 0, thisRate);
-      await db.update(knowledgeMasteryLog)
-        .set({
-          mastery_rate: newRate,
-          error_count: (row.error_count || 0) + (opts.isCorrect ? 0 : 1),
-          recorded_at: today,
-        })
-        .where(eq(knowledgeMasteryLog.id, row.id))
-        .execute();
-    } else {
-      await db.insert(knowledgeMasteryLog).values({
-        student_id: opts.studentId,
-        knowledge_point_id: opts.knowledgePointId,
-        mastery_rate: thisRate,
-        error_count: opts.isCorrect ? 0 : 1,
-        recorded_at: today,
-      }).execute();
-    }
-  } catch (err) {
-    // 掌握度回写失败不应阻断批改主流程
-    console.error('syncMasteryFromGrading error:', err);
-  }
+  // 只更新当天快照。把历史行改写为今天会与已有的当天记录冲突。
+  const values = {
+    mastery_rate: row ? blendRate(row.mastery_rate ?? 0, thisRate) : thisRate,
+    error_count: (row?.error_count ?? 0) + (opts.isCorrect ? 0 : 1),
+  };
+  db.insert(knowledgeMasteryLog).values({
+    student_id:opts.studentId, knowledge_point_id:opts.knowledgePointId, recorded_at:today, ...values,
+  }).onConflictDoUpdate({
+    target:[knowledgeMasteryLog.student_id,knowledgeMasteryLog.knowledge_point_id,knowledgeMasteryLog.recorded_at],
+    set:values,
+  }).run();
 }

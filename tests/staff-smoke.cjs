@@ -1,0 +1,87 @@
+// Browser + API checks on a temporary class. Credentials exist only in this process.
+const assert = require('node:assert/strict');
+const {randomBytes} = require('node:crypto');
+const {smoke} = require('./desktop-smoke.cjs');
+
+let stage='login';
+smoke(async ({browser,baseURL,loginRole})=>{
+  const errors=[];
+  const admin=await loginRole(browser,baseURL,'admin',errors);
+  await admin.goto('/admin/users');
+  await admin.getByRole('button',{name:'批量导入'}).click();
+  const dialog=admin.getByRole('dialog');
+  const select=async (label,value)=>{
+    await admin.getByRole('combobox',{name:label,exact:true}).click();
+    await admin.getByRole('option',{name:value,exact:true}).click();
+  };
+  stage='import';
+  const password=randomBytes(16).toString('hex');
+  await select('导入角色','助教');
+  await dialog.getByLabel('账号名单').fill('ta_case\t助教示例\t'+password);
+  await dialog.getByRole('button',{name:'确认导入'}).click();
+  await dialog.waitFor({state:'hidden'});
+  const users=async()=> (await (await admin.request.get('/api/admin/users')).json()).data;
+  const assistant=(await users()).find(u=>u.username==='ta_case');
+  assert.ok(assistant && assistant.role==='assistant');
+  const post=data=>admin.request.post('/api/admin/users',{data});
+  const info={action:'import',class_id:null,rows:[{username:'new_teacher',real_name:'示例老师',password}]};
+  assert.equal((await post({...info,role:'admin'})).status(),400);
+  assert.equal((await post({...info,role:'teacher',class_id:1})).status(),400);
+  assert.equal((await post({...info,role:'teacher'})).status(),200);
+  const elevated={...info,role:'admin',confirm_admin:true,rows:[{...info.rows[0],username:'new_admin'}]};
+  assert.equal((await post({...elevated,rows:[...elevated.rows,...info.rows]})).status(),400);
+  assert.ok(!(await users()).some(row=>row.username==='new_admin'));
+  assert.equal((await post(elevated)).status(),200);
+  stage='course permissions';
+  await admin.getByPlaceholder('搜索姓名或账号').fill('ta_case');
+  await admin.getByRole('button',{name:'管理',exact:true}).click();
+  await admin.getByRole('button',{name:'课程授权'}).click();
+  await dialog.getByRole('checkbox',{name:/Python程序设计/}).check();
+  await dialog.getByRole('button',{name:'保存授权'}).click();
+  await dialog.waitFor({state:'hidden'});
+  const scope={action:'assistant_courses',user_id:assistant.id,courses:[],previous:[]};
+  assert.equal((await post(scope)).status(),409);
+  const page=await browser.newPage({baseURL,viewport:{width:390,height:844}});
+  page.on('pageerror',error=>errors.push(error.name));
+  page.setDefaultTimeout(12000);
+  assert.equal((await page.request.get('/api/ta')).status(),401);
+  assert.equal((await admin.request.get('/api/ta')).status(),403);
+  await page.goto('/');
+  await page.waitForFunction(()=>document.querySelector('#captcha')?.value.length===4);
+  await page.getByRole('button',{name:'助教端'}).click();
+  await page.locator('#username').fill('ta_case');
+  await page.locator('#password').fill(password);
+  await page.locator('button[type=submit]').click();
+  await page.waitForURL('**/ta');
+  await page.getByText('作业提交进度').waitFor();
+  await page.locator('main summary').first().click();
+  for (const width of [390,320,1366]) {
+    await page.setViewportSize({width,height:800});
+    assert.ok(await page.locator('.page-surface').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    if(process.env.TL_SCREENSHOTS) await page.screenshot({path:process.env.TL_SCREENSHOTS+'/ta-'+width+'.png'});
+  }
+  stage='read-only';
+  const result=await (await page.request.get('/api/ta')).json();
+  assert.equal(result.courses.length,1);
+  assert.ok(result.items.length);
+  assert.ok(result.items.every(item=>Object.keys(item).sort().join(',')==='end,id,missing,title,total'));
+  assert.equal((await page.request.get('/api/ta?course=2')).status(),403);
+  assert.equal((await page.request.post('/api/admin/users',{data:scope})).status(),403);
+  assert.ok([401,403].includes((await page.request.get('/api/teacher/assignments')).status()));
+  assert.ok([401,403].includes((await page.request.get('/api/student/assignments')).status()));
+  assert.equal((await post({...scope,previous:[1]})).status(),200);
+  await page.reload();
+  await page.getByText('暂无协助课程').waitFor();
+  assert.equal((await page.request.get('/api/ta?course=1')).status(),403);
+  stage='semester';
+  await admin.goto('/admin/courses');
+  await select('按学期筛选','未设置学期');
+  assert.equal(await admin.locator('main tbody tr').count(),0);
+  await select('按学期筛选','全部学期');
+  await admin.locator('main tbody tr').first().waitFor();
+  assert.deepEqual(errors,[]);
+  console.log('Role imports, confirmation, rollback, TA sign-in, roster visibility, revocation and semester filter OK');
+}).catch(error=>{
+  console.error(stage,error.name,error.stack?.split('\n').find(s=>s.includes('staff-smoke.cjs')));
+  process.exitCode=1;
+});

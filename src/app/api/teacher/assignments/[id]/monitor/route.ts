@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
-import { eq, and, inArray, desc } from 'drizzle-orm';
-import { assignment, user, answerMonitor, answer as answerTable } from '@/storage/database/shared/schema';
-import { getTeacherClassIds, isStudentInTeacherScope } from '@/lib/teacher-scope';
+import { eq, and } from 'drizzle-orm';
+import { assignment, answerMonitor, answer as answerTable } from '@/storage/database/shared/schema';
+import { courseRoster } from '@/services/assignment-roster';
 
 /**
  * 作业监控面板数据（阶段3·防作弊）：
@@ -30,11 +30,7 @@ export async function GET(
     const monitorConfig = (asgn.monitor_config as Record<string, unknown> | null) || {};
 
     // 授课学生
-    const classIds = await getTeacherClassIds(authUser.userId);
-    const studentFilters = [eq(user.role, 'student'), eq(user.is_active, true)];
-    if (classIds.length > 0) studentFilters.push(inArray(user.class_id, classIds));
-    const students = await db.select({ id: user.id, real_name: user.real_name, student_level: user.student_level })
-      .from(user).where(and(...studentFilters)).execute();
+    const students = courseRoster(authUser.userId, asgn.course_id);
 
     // 已交监控
     const monitors = await db.select()
@@ -81,6 +77,7 @@ export async function GET(
       success: true,
       data: {
         assignment_id: assignmentId,
+        assignment_title: asgn.title,
         monitor_config: monitorConfig,
         rows,
         suspicious_count: rows.filter((r) => r.monitor?.suspicious_flag).length,

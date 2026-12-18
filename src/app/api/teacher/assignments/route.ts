@@ -1,9 +1,12 @@
+import { courseStudentIds, rosterSelections } from '@/lib/course-access';
+import { assignmentPhase } from '@/lib/assignment-stats';
+import { assignmentStats } from '@/lib/assignment-stats';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { eq, desc, and, inArray } from 'drizzle-orm';
 import { assignment, user, gradingTask, answer, course, classInfo, question, notification } from '@/storage/database/shared/schema';
-import { getTeacherCourseIds, getTeacherAssignmentIds, getTeacherClassIds } from '@/lib/teacher-scope';
+import { getTeacherCourseIds, getTeacherClassIds } from '@/lib/teacher-scope';
 import { isObjectiveType } from '@/lib/objective-grading';
 import { allocateScores } from '@/lib/score-allocator';
 import { writeAudit } from '@/lib/audit';
@@ -40,7 +43,9 @@ export async function GET(request: NextRequest) {
     // 跨租户隔离：仅当前教师授课班级下的学生
     const classIds = await getTeacherClassIds(authUser.userId);
     const studentFilters = [eq(user.role, 'student'), eq(user.is_active, true)];
-    if (classIds.length > 0) studentFilters.push(inArray(user.class_id, classIds));
+    studentFilters.push(inArray(user.class_id, classIds));
+    if (classId) studentFilters.push(eq(user.class_id, Number(classId)));
+    const assignmentIds = assignments.map(row => row.id);
 
     const allStudents = await db.select({
       id: user.id,
@@ -53,6 +58,7 @@ export async function GET(request: NextRequest) {
     // Get all grading records（仅 completed；退回/重批旧行 status=superseded 不计入）
     const allGradings = await db.select({
       id: gradingTask.id,
+      answer_id: gradingTask.answer_id,
       assignment_id: gradingTask.assignment_id,
       student_id: gradingTask.student_id,
       question_id: gradingTask.question_id,
@@ -62,27 +68,19 @@ export async function GET(request: NextRequest) {
       completed_at: gradingTask.completed_at,
       status: gradingTask.status,
     }).from(gradingTask)
-      .where(eq(gradingTask.status, 'completed'))
+      .where(and(eq(gradingTask.status, 'completed'), inArray(gradingTask.assignment_id, assignmentIds)))
       .execute();
-
-    // 按 (student, question) 去重取最新一条 completed
-    function dedupByStudentQuestion(rows: typeof allGradings): typeof allGradings {
-      const map = new Map<string, typeof allGradings[number]>();
-      for (const r of rows) {
-        const key = `${r.student_id}:${r.question_id}`;
-        const prev = map.get(key);
-        if (!prev || (r.completed_at || '') >= (prev.completed_at || '')) map.set(key, r);
-      }
-      return [...map.values()];
-    }
 
     // Get all answer records
     const allAnswers = await db.select({
       id: answer.id,
       assignment_id: answer.assignment_id,
       student_id: answer.student_id,
+      question_id: answer.question_id,
+      release_pending:answer.release_pending,
+      returned: answer.returned,
       is_submitted: answer.is_submitted,
-    }).from(answer).execute();
+    }).from(answer).where(inArray(answer.assignment_id, assignmentIds)).execute();
 
     // Get course list（跨租户：取「授课课程 ∪ 本人创建的作业所覆盖课程」并集，
     // 保证课程筛选/新建选择能覆盖到作业实际归属的课程，避免课程显示不全）
@@ -98,6 +96,7 @@ export async function GET(request: NextRequest) {
       ? await db.select({
           id: course.id,
           name: course.name,
+          class_id: course.class_id,
         }).from(course).where(inArray(course.id, unionCourseIds)).orderBy(course.id).execute()
       : [];
 
@@ -111,65 +110,40 @@ export async function GET(request: NextRequest) {
       : [];
 
     // Build enriched statistics for each assignment
+    const selected = rosterSelections(courses.map(c=>c.id));
     const enrichedData = assignments.map((asgn) => {
-      const asgnGradings = dedupByStudentQuestion(
-        allGradings.filter((g) => g.assignment_id === asgn.id)
-      );
-      const asgnAnswers = allAnswers.filter((a) => a.assignment_id === asgn.id);
-      const totalQuestions = ((asgn.question_ids as number[]) || []).length;
-
-      // Per-student aggregation
-      const studentStats = allStudents.map((stu) => {
-        const stuGradings = asgnGradings.filter((g) => g.student_id === stu.id);
-        const stuAnswers = asgnAnswers.filter((a) => a.student_id === stu.id);
-        const completedCount = stuGradings.length;
-        const totalScore = stuGradings.reduce((s, g) => s + (g.teacher_override_score ?? (g.total_score || 0)), 0);
-        const totalFull = stuGradings.reduce((s, g) => s + (g.full_score || 0), 0);
-
-        return {
-          studentId: stu.id,
-          studentName: stu.real_name,
-          studentLevel: stu.student_level,
-          totalQuestions,
-          completedCount,
-          submittedCount: stuAnswers.filter((a) => a.is_submitted).length,
-          totalScore,
-          totalFull,
-          avgScore: totalFull > 0 ? Math.round((totalScore / totalFull) * 1000) / 10 : 0,
-          status: completedCount === totalQuestions && totalQuestions > 0
-            ? 'completed'
-            : stuAnswers.some((a) => a.is_submitted) ? 'submitted' : 'pending',
-        };
-      });
+      const selectedCourse = courses.find(c => c.id === asgn.course_id);
+      const members = allStudents.filter(s => s.class_id === selectedCourse?.class_id && (selected.get(asgn.course_id)?.has(s.id) ?? true));
+      const ids = (asgn.question_ids as number[]) || [];
+      const totalQuestions = ids.length;
+      const studentStats = assignmentStats(members, ids,
+        allAnswers.filter(a => a.assignment_id === asgn.id),
+        allGradings.filter(g => g.assignment_id === asgn.id));
 
       // Filter by student
       const filteredStudentStats = studentId
         ? studentStats.filter((s) => s.studentId === parseInt(studentId))
         : studentStats;
 
-      // Overall stats — 均已按「去重后的学生」维度统计，避免把答题行数误当人数
-      const submittedAnswers = asgnAnswers.filter((a) => a.is_submitted);
-      // 已交作业人数 = 去重后的已提交学生数（同一学生多题/多次提交只计 1 人）
-      const submittedStudentIds = new Set<number>();
-      for (const a of submittedAnswers) submittedStudentIds.add(a.student_id);
-      const submittedCount = submittedStudentIds.size;
-      // 已批人数 = 已提交且全部题目都批改完成的学生数
-      const gradedCount = studentStats.filter((s) => submittedStudentIds.has(s.studentId) && s.status === 'completed').length;
-      // 全班均分 = 各(有批改记录)学生的个人得分率百分比的平均值（学生维度，而非按批改行加权）
-      const graded = studentStats.filter((s) => s.totalFull > 0 && s.totalScore >= 0);
+      const submittedCount = studentStats.filter(s => s.submittedCount > 0).length;
+      const graded = studentStats.filter(s => s.status === 'completed');
+      const gradedCount = graded.length;
       const avgScore = graded.length > 0
         ? Math.round((graded.reduce((sum, s) => sum + s.avgScore, 0) / graded.length) * 10) / 10
         : 0;
       // 满分 = 该作业配置的每题分值总和（normalize 后恒为 100）；缺失时兜底 100
-      const fullScore = sumScores(asgn.question_scores) || 100;
+      const fullScore = sumScores(asgn.question_scores) || asgn.total_score || 100;
 
       return {
         ...asgn,
+        grades_published:!!asgn.grades_published && !allAnswers.some(a=>a.assignment_id===asgn.id&&a.release_pending),
+        phase: assignmentPhase(asgn),
+        course: selectedCourse ?? null,
         full_score: fullScore,
         question_count: totalQuestions,
         submitted_count: submittedCount,
         graded_count: gradedCount,
-        total_students: allStudents.length,
+        total_students: members.length,
         avg_score: avgScore,
         student_stats: filteredStudentStats,
       };
@@ -197,6 +171,12 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const questionIds: number[] = body.question_ids || [];
 
+    if (!Array.isArray(questionIds) || !questionIds.length ||
+        questionIds.some(id => !Number.isSafeInteger(id) || id <= 0) ||
+        new Set(questionIds).size !== questionIds.length) {
+      return NextResponse.json({ error: '请选择有效且不重复的题目' }, { status: 400 });
+    }
+    const allowedCourses = await getTeacherCourseIds(authUser.userId);
     // 判断是否含主观题（简答/编程）+ 取题目用于自动分配分值
     let hasSubjective = false;
     let questionScores: Record<number, number> | undefined = undefined;
@@ -207,8 +187,9 @@ export async function POST(request: NextRequest) {
         difficulty: question.difficulty,
       })
         .from(question)
-        .where(inArray(question.id, questionIds))
+        .where(and(inArray(question.id, questionIds), inArray(question.course_id, allowedCourses)))
         .execute();
+      if (qRows.length !== questionIds.length) return NextResponse.json({ error: '题目不存在或不可用' }, { status: 400 });
       hasSubjective = qRows.some(q => !isObjectiveType(q.question_type));
       // 每题分值：前端可按难度/题型微调传入 question_scores；未传则服务端自动分配（合计=100）
       if (body.question_scores && typeof body.question_scores === 'object') {
@@ -275,7 +256,7 @@ export async function POST(request: NextRequest) {
       if (courseRow?.class_id) {
         const students = await db.select({ id: user.id })
           .from(user)
-          .where(and(eq(user.role, 'student'), eq(user.class_id, courseRow.class_id), eq(user.is_active, true)))
+          .where(and(eq(user.role, 'student'), inArray(user.id,courseStudentIds(Number(body.course_id))), eq(user.is_active, true)))
           .execute();
         for (const s of students) {
           await db.insert(notification).values({

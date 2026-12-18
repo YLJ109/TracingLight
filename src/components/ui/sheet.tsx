@@ -48,12 +48,14 @@ function SheetContent({
   className,
   children,
   side = "right",
+  container,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
+  container?: HTMLElement | null
   side?: "top" | "right" | "bottom" | "left"
 }) {
   return (
-    <SheetPortal>
+    <SheetPortal container={container ?? undefined}>
       <SheetOverlay />
       <SheetPrimitive.Content
         data-slot="sheet-content"

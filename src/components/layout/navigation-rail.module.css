@@ -1,0 +1,244 @@
+.rail {
+  --rail-tile-size: clamp(50px, 9dvh - 15px, 68px);
+
+  display: none;
+}
+
+@supports (width: round(down, 1px, 2px)) {
+  .rail {
+    --rail-tile-size: round(down, clamp(50px, 9dvh - 15px, 68px), 2px);
+  }
+}
+
+.rail:not(:lang(zh)) {
+  --rail-tile-size: 72px;
+}
+
+@media (width >= 48rem) {
+  .rail {
+    display: flex;
+    padding: 14px 12px 8px 14px;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+}
+
+.panel,
+.ai,
+.account {
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 6px 24px rgb(20 82 76 / 6%);
+}
+
+.panel,
+.links,
+.logo,
+.link,
+.ai {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.panel {
+  /* Each side accommodates the 7px scrollbar gutter and 1px panel border. */
+  width: calc(var(--rail-tile-size) + 16px);
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  padding: 15px 0 19px;
+}
+
+.logo {
+  flex: none;
+  gap: 2px;
+  width: min(66px, var(--rail-tile-size));
+  margin-bottom: 7px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+}
+
+.logo img {
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+.rail[data-hide-brand] .logo,
+.rail[data-compact] .account {
+  display: none;
+}
+
+.rail[data-hide-brand] .panel {
+  padding-top: 19px;
+}
+
+.links {
+  width: 100%;
+  min-height: 0;
+  gap: 3px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--primary) 20%, transparent) transparent;
+}
+
+.links:is(:hover, :focus-within) {
+  scrollbar-color: color-mix(in srgb, var(--primary) 42%, transparent) transparent;
+}
+
+/* Chromium's native thin scrollbar keeps the OS arrows and overrides thumb styling. */
+@supports selector(::-webkit-scrollbar) {
+  .links,
+  .links:is(:hover, :focus-within) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  .links::-webkit-scrollbar {
+    width: 7px;
+  }
+
+  .links::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  .links::-webkit-scrollbar-track {
+    margin-block: 6px 13px;
+    background: transparent;
+  }
+
+  .links::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary) 20%, transparent) padding-box;
+  }
+
+  .links:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--primary) 42%, transparent);
+  }
+
+  .links::-webkit-scrollbar-thumb:hover {
+    background-color: var(--primary);
+  }
+}
+
+.link,
+.ai {
+  position: relative;
+  flex: none;
+  justify-content: center;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  gap: 4px;
+  transition: background-color 150ms, color 150ms;
+}
+
+.link {
+  width: var(--rail-tile-size);
+  max-width: 100%;
+  min-height: 0;
+  aspect-ratio: 1;
+  border-radius: 12px;
+}
+
+.link:hover,
+.ai:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+
+.link[aria-current='page'],
+.ai[aria-current='page'] {
+  font-weight: 650;
+  background: var(--accent);
+  color: var(--primary);
+}
+
+.link[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  height: min(40%, 24px);
+  width: 3px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+.ai {
+  width: 62px;
+  height: 62px;
+  gap: 1px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--primary);
+}
+
+.account {
+  position: relative;
+  z-index: 45;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  margin-top: auto;
+  border-radius: 50%;
+}
+
+.account > :first-child {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.account > a:is(:hover, [aria-current='page']),
+.account:focus-within {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.rail a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.badge {
+  position: absolute;
+  right: 2px;
+  top: 3px;
+  padding: 0 4px;
+  border-radius: 10px;
+  font-size: 10px;
+  color: white;
+  background: var(--color-error);
+}
+
+@media (height <= 880px) {
+  .rail { gap: 8px; padding-block: 8px; }
+}
+
+@media (height <= 800px) {
+  .logo { padding-bottom: 6px; margin-bottom: 6px; }
+  .logo img { width: 26px; height: 26px; }
+}
+
+@media (height <= 660px) {
+  .rail:lang(zh) { --rail-tile-size: 48px; }
+  .link { gap: 2px; }
+  .link svg { width: 24px; height: 24px; }
+  .account { width: 46px; height: 46px; }
+}
+
+@media (height <= 420px) {
+  .logo { flex-direction: row; justify-content: center; width: 100%; font-size: 13px; }
+  .panel { padding-top: 19px; }
+}

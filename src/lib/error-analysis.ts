@@ -3,6 +3,7 @@
  * 区别于直接复用评分评语（评语关注"答得如何"，归因关注"为什么错 + 怎么补"）。
  * 失败（AI 未配置/超时/解析失败）静默返回 null，由调用方兜底，绝不阻断批改主流程。
  */
+import type { UsageContext } from '@/services/model-usage';
 import { createAIClient, invokeStructured } from "@/lib/ai/client";
 import { htmlToPlainText } from "@/lib/rich-text";
 
@@ -36,6 +37,7 @@ function truncate(s: string, max: number): string {
  * 生成错因 AI 归因（best-effort，失败返回 null）。
  */
 export async function generateErrorAnalysis(params: {
+  origin?: Pick<UsageContext,'actor'|'courseId'>;
   content: string;          // 题目内容
   questionType: string;
   referenceAnswer: string;  // 参考答案
@@ -57,7 +59,7 @@ export async function generateErrorAnalysis(params: {
 请判断错误成因并输出讲解与建议。`;
 
   try {
-    const client = await createAIClient();
+    const client = await createAIClient(undefined,{feature:'mistakes',...params.origin});
     const res = await invokeStructured<ErrorAnalysis>(client, ERROR_ANALYSIS_SYSTEM_PROMPT, userPrompt, 0.2);
     return {
       error_analysis: String(res?.error_analysis || '').trim(),

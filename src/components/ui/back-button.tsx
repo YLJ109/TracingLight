@@ -1,5 +1,6 @@
 'use client';
 
+import { useUiText } from '@/i18n/locale';
 import { ArrowLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -10,15 +11,16 @@ import { Button } from '@/components/ui/button';
  *  - onClick：完全自定义处理。
  */
 export function BackButton({ onClick, to }: { onClick?: () => void; to?: string }) {
+  const uiText=useUiText();
   const router = useRouter();
   const handle = onClick ?? (to ? () => router.push(to) : () => router.back());
   return (
     <Button
-      variant="ghost"
+      variant="outline"
       size="icon"
-      aria-label="返回"
+      aria-label={uiText("返回")}
       onClick={handle}
-      className="w-9 h-9 rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-200 hover:from-indigo-600 hover:to-violet-700 hover:shadow-lg hover:scale-105 transition-all cursor-pointer"
+      className="shrink-0"
     >
       <ArrowLeft className="w-5 h-5" />
     </Button>

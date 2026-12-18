@@ -1,3 +1,4 @@
+import { courseStudentIds } from '@/lib/course-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
@@ -84,7 +85,7 @@ export async function POST(request: NextRequest) {
           .where(eq(course.id, targetCourseId)).limit(1).execute())[0];
         targets = cls?.class_id
           ? await db.select({ id: user.id }).from(user)
-              .where(and(eq(user.role, 'student'), eq(user.class_id, cls.class_id)))
+              .where(and(eq(user.role, 'student'), inArray(user.id,courseStudentIds(targetCourseId))))
               .execute()
           : [];
       } else {

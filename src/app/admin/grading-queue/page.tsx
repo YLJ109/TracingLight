@@ -1,305 +1,120 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
-import * as echarts from 'echarts';
-import { initChart } from '@/lib/echarts-utils';
-import { apiFetch } from '@/lib/api-fetch';
-import { toast } from 'sonner';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { Label as UiLabel, useUiText } from '@/i18n/locale';
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { ChartLine, RefreshCw } from 'lucide-react';
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Activity, Clock, CheckCircle2, AlertTriangle, Loader2, RotateCcw, Zap, RefreshCw } from 'lucide-react';
+import { AsyncState } from '@/components/ui/async-state';
+import { PageFrame, Toolbar, ChoiceField, Pager } from '@/components/ui/workspace';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { useWorkspaceData } from '@/hooks/use-workspace-data';
+import { QUESTION_TYPE_LABELS } from '@/lib/labels';
+import { Chart } from '@/components/chart';
+import { TaskDetails, type Task } from '@/features/admin/task-details';
 
-interface QueueStats { pending: number; processing: number; completed: number; failed: number; stuck: number; }
-interface TrendPoint { date: string; pending: number; completed: number; }
-interface QueueItem {
-  id: number; studentName: string; assignmentTitle: string; questionId: number;
-  questionContent: string; courseName: string; questionType: string;
-  totalScore: number | null; fullScore: number;
-  status: string; retryCount: number; errorMessage: string | null;
-  createdAt: string | null; completedAt: string | null;
-}
-interface PageData {
-  stats: QueueStats;
-  overTimeTrend: TrendPoint[];
-  list: QueueItem[];
-  pagination: { page: number; pageSize: number; total: number; totalPages: number };
+const labels:Record<string,string>={pending:'排队中',processing:'处理中',failed:'失败',completed:'已完成'};
+interface Queue {
+  stats:Record<string,number>;
+  overTimeTrend:{date:string;pending:number;completed:number}[];
+  list:Task[];
+  pagination:{page:number;total:number;pageSize:number};
 }
 
-const STATUS_META: Record<string, { label: string; cls: string }> = {
-  pending: { label: '排队中', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  processing: { label: '处理中', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
-  completed: { label: '已完成', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  failed: { label: '失败', cls: 'bg-red-50 text-red-700 border-red-200' },
-};
-const ALL_STAT_FILTERS = ['', 'pending', 'processing', 'failed'] as const;
+function QueueList() {
+  const uiText=useUiText();
+  const params=useSearchParams();
+  const status=params.get('status')||'all';
+  const page=Number(params.get('page'))||1;
+  const [task,setTask]=useState<Task>();
+  const [trend,setTrend]=useState(false);
+  const [refreshing,setRefreshing]=useState(false);
+  const query=new URLSearchParams({page:String(page),pageSize:'20'});
+  if (status!=='all') query.set('status',status);
+  const {data,error,refresh}=useWorkspaceData<Queue>('/api/admin/grading-queue?'+query);
+  function change(filter:string,next:number) {
+    const search=new URLSearchParams({status:filter,page:String(next)});
+    window.history.replaceState(null,'','?'+search);
+  }
+  const points=data?.overTimeTrend??[];
+  const tones:Record<string,string>={
+    pending:'bg-slate-400',processing:'bg-sky-500',failed:'bg-error',completed:'bg-primary',stuck:'bg-warning',
+  };
+  return <PageFrame>
+    <section aria-label={uiText("任务概览")} className="grid grid-cols-3 gap-y-3 rounded-xl border bg-card py-3 shadow-xs sm:grid-cols-5 sm:divide-x">
+      {Object.entries({...labels,stuck:'疑似卡住'}).map(([key,label])=>{
+        const active=key===status;
+        const metric=<>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className={'size-2 rounded-full '+tones[key]}/><UiLabel>{label}</UiLabel>
+          </span>
+          <strong className="mt-1 block text-xl font-semibold tabular-nums md:text-2xl">{data?.stats[key]??'—'}</strong>
+        </>;
+        return key==='stuck'?<div key={key} className="px-4">{metric}</div>:
+          <button key={key} type="button" aria-label={uiText('筛选'+label)} aria-pressed={active}
+            onClick={()=>change(active?'all':key,1)} className="px-4 text-left hover:text-primary aria-pressed:text-primary aria-pressed:[&_span]:font-semibold">
+            {metric}
+          </button>;
+      })}
+    </section>
+    <section className="overflow-hidden rounded-xl border bg-card shadow-xs">
+    <Toolbar className="rounded-none border-0 border-b shadow-none">
+      <ChoiceField className="w-full sm:w-40" label={uiText("任务状态")} value={status} onChange={value=>change(value,1)}
+        options={[{value:'all',label:'全部状态'},...Object.entries(labels).map(([value,label])=>({value,label}))]}/>
+      {status!=='all' && <Button variant="ghost" size="sm" onClick={()=>change('all',1)}><UiLabel>重置</UiLabel></Button>}
+      <Button variant="outline" disabled={!data||!!error} onClick={()=>setTrend(true)}><ChartLine/><UiLabel>近 7 天趋势</UiLabel></Button>
+      <Button className="ml-auto" variant="outline" disabled={refreshing} onClick={async()=>{
+        setRefreshing(true);
+        try {await refresh();} finally {setRefreshing(false);}
+      }}><RefreshCw/><UiLabel>{refreshing?'刷新中…':'刷新'}</UiLabel></Button>
+    </Toolbar>
+    {error?<AsyncState state="error" error={uiText(error)} onRetry={refresh}/>:!data?<AsyncState state="loading"/>:
+      !data.list.length?<AsyncState state="empty" emptyTitle="暂无符合条件的批改任务"/>:
+        <Table stackOnMobile containerClassName="max-md:max-h-none md:max-h-[max(15rem,calc(100dvh-21rem))]">
+          <TableHeader><TableRow>
+            {['任务','学生','作业 / 课程','题目','状态','得分','操作'].map(name=><TableHead key={name}>{name}</TableHead>)}
+          </TableRow></TableHeader>
+          <TableBody>{data.list.map(item=><TableRow key={item.id} className="max-md:grid-cols-[auto_1fr_auto] max-md:items-center">
+            <TableCell className="text-muted-foreground">#{item.id}</TableCell>
+            <TableCell>{item.studentName||'—'}</TableCell>
+            <TableCell title={item.assignmentTitle??undefined} className="truncate font-medium max-md:col-span-3 max-md:row-start-2 md:max-w-52">{item.assignmentTitle||'—'}
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.courseName||'—'}</p>
+            </TableCell>
+            <TableCell title={item.questionContent} className="truncate max-md:col-span-3 max-md:row-start-3 md:max-w-64">{item.questionContent||'—'}
+              <p className="mt-0.5 text-xs text-muted-foreground"><UiLabel>{QUESTION_TYPE_LABELS[item.questionType]??item.questionType}</UiLabel></p>
+            </TableCell>
+            <TableCell>
+              <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
+                <span className={'size-2 rounded-full '+tones[item.status]}/><UiLabel>{labels[item.status]??item.status}</UiLabel>
+              </span>
+              {item.retryCount>0 && <p className="text-xs"><UiLabel>已重试</UiLabel> {item.retryCount} <UiLabel>次</UiLabel></p>}
+            </TableCell>
+            <TableCell className="max-md:col-span-2"><span className="md:hidden"><UiLabel>得分</UiLabel> </span>{item.totalScore??'—'} / {item.fullScore}</TableCell>
+            <TableCell><Button variant="ghost" className="text-primary" size="sm" onClick={()=>setTask(item)}>
+              <UiLabel>{item.status==='failed'?'失败原因':'详情'}</UiLabel></Button></TableCell>
+          </TableRow>)}</TableBody>
+        </Table>}
+    {data && !error && <div className="border-t px-4 py-2">
+      <Pager page={data.pagination.page} total={data.pagination.total} size={data.pagination.pageSize} onChange={n=>change(status,n)}/>
+    </div>}
+    </section>
+    {task && !error && <TaskDetails task={task} status={labels[task.status]??task.status} close={()=>setTask(undefined)} refresh={refresh}/>}
+    <Dialog open={trend} onOpenChange={setTrend}>
+      <DialogContent>
+        <DialogTitle><UiLabel>近 7 天批改趋势</UiLabel></DialogTitle>
+        <p className="text-sm text-muted-foreground"><UiLabel>按任务创建日统计当前状态，包含全部课程。</UiLabel></p>
+        <Chart className="h-64 w-full" label={uiText("每日排队与完成数量")} option={{
+          tooltip:{trigger:'axis'},legend:{bottom:0},grid:{left:40,right:24,top:16,bottom:56},
+          xAxis:{type:'category',data:points.map(p=>p.date.slice(5))},yAxis:{type:'value',minInterval:1},
+          series:[{name:'排队中',type:'line',data:points.map(p=>p.pending),color:'#b45309'},
+            {name:'已完成',type:'line',data:points.map(p=>p.completed),color:'#0f766e'}],
+        }}/>
+      </DialogContent>
+    </Dialog>
+  </PageFrame>;
+}
 
 export default function AdminGradingQueue() {
-  const [data, setData] = useState<PageData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
-  const [fetching, setFetching] = useState(false);
-  const trendRef = useRef<HTMLDivElement>(null);
-  const trendChart = useRef<echarts.ECharts | null>(null);
-
-  // 强制完成任务表单
-  const [repairTarget, setRepairTarget] = useState<QueueItem | null>(null);
-  const [repairType, setRepairType] = useState<'retry' | 'force_complete'>('retry');
-  const [forceScore, setForceScore] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const openRepair = (it: QueueItem, type: 'retry' | 'force_complete') => {
-    setForceScore('');
-    setRepairType(type);
-    setRepairTarget(it);
-  };
-
-  const load = useCallback(async (p: number, s: string) => {
-    setLoading(true);
-    try {
-      const q = new URLSearchParams({ page: String(p), pageSize: '20' });
-      if (s) q.set('status', s);
-      const r = await apiFetch(`/api/admin/grading-queue?${q}`);
-      const d = await r.json();
-      if (d.success) { setData(d); setPage(p); }
-      else toast.error(d.error || '加载失败');
-    } catch (e) {
-      console.error(e);
-      toast.error('加载批改队列失败');
-    } finally {
-      setLoading(false);
-      setFetching(false);
-    }
-  }, []);
-
-  useEffect(() => { load(1, status); }, [status, load]);
-
-  // 趋势图
-  useEffect(() => {
-    if (!data || !trendRef.current) return;
-    const chart = initChart(trendRef.current);
-    trendChart.current = chart;
-    chart.setOption({
-      backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis' },
-      legend: { data: ['排队中', '已完成'], bottom: 0, textStyle: { fontSize: 11 } },
-      grid: { left: 32, right: 24, top: 20, bottom: 36, containLabel: true },
-      xAxis: { type: 'category', data: data.overTimeTrend.map((t) => t.date.slice(5)) },
-      yAxis: { type: 'value', minInterval: 1 },
-      series: [
-        { name: '排队中', type: 'line', smooth: true, data: data.overTimeTrend.map((t) => t.pending), itemStyle: { color: '#f59e0b' }, areaStyle: { opacity: 0.12 } },
-        { name: '已完成', type: 'line', smooth: true, data: data.overTimeTrend.map((t) => t.completed), itemStyle: { color: '#10b981' }, areaStyle: { opacity: 0.12 } },
-      ],
-    });
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(trendRef.current);
-    const c = chart;
-    return () => { ro.disconnect(); c.dispose(); trendChart.current = null; };
-  }, [data]);
-
-  const onRepair = async (action: 'retry' | 'force_complete') => {
-    if (!repairTarget) return;
-    if (action === 'force_complete' && forceScore !== '' && Number(forceScore) <= 0) {
-      toast.error('强制分数必须大于 0');
-      return;
-    }
-    setSaving(true);
-    try {
-      const r = await apiFetch('/api/admin/grading-queue/repair', {
-        method: 'POST',
-        body: JSON.stringify({
-          task_id: repairTarget.id,
-          action,
-          force_score: action === 'force_complete' && forceScore !== '' ? Number(forceScore) : undefined,
-        }),
-      });
-      const d = await r.json();
-      if (d.success) {
-        toast.success(action === 'retry' ? '已重试该任务' : '已强制完成该任务');
-        setRepairTarget(null);
-        setForceScore('');
-        load(page, status);
-      } else {
-        toast.error(d.error || '操作失败');
-      }
-    } catch (e) {
-      console.error(e);
-      toast.error('操作失败，请重试');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const stats = data?.stats;
-  const statCards = [
-    { label: '排队中', value: stats?.pending ?? 0, icon: Clock, tone: 'from-amber-400 to-orange-500' },
-    { label: '处理中', value: stats?.processing ?? 0, icon: Activity, tone: 'from-blue-400 to-indigo-500' },
-    { label: '已完成', value: stats?.completed ?? 0, icon: CheckCircle2, tone: 'from-emerald-400 to-teal-500' },
-    { label: '失败', value: stats?.failed ?? 0, icon: AlertTriangle, tone: 'from-red-400 to-rose-500' },
-    { label: '疑似卡住', value: stats?.stuck ?? 0, icon: RefreshCw, tone: 'from-slate-400 to-slate-600' },
-  ];
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <Button size="sm" variant="outline" onClick={() => load(page, status)} disabled={fetching}>
-          {fetching ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-          刷新
-        </Button>
-      </div>
-
-      {loading && !data ? (
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-          {Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-24 rounded-xl bg-muted skeleton-shimmer" />)}
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-            <Card className="rounded-2xl border-0 shadow-sm py-0">
-              <CardContent className="p-4 flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-muted-foreground">任务总计</p>
-                  <p className="text-2xl font-bold">{(data?.pagination.total ?? 0)}</p>
-                </div>
-                <Activity className="w-8 h-8 text-teal-500 opacity-70" />
-              </CardContent>
-            </Card>
-            {statCards.slice(0, 4).map((c) => (
-              <Card key={c.label} className="rounded-2xl border-0 shadow-sm py-0">
-                <CardContent className="p-4">
-                  <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${c.tone} flex items-center justify-center text-white`}>
-                    <c.icon className="w-5 h-5" />
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-3">{c.label}</p>
-                  <p className="text-2xl font-bold">{c.value}</p>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-
-          <Card className="rounded-2xl border-0 shadow-sm py-0">
-            <CardContent className="p-4">
-              <p className="text-sm font-medium mb-2">近 7 天排队 / 完成趋势</p>
-              <div ref={trendRef} className="w-full" style={{ height: 220 }} />
-            </CardContent>
-          </Card>
-
-          <div className="flex items-center gap-2">
-            {ALL_STAT_FILTERS.map((f) => {
-              const label = f === '' ? '全部' : STATUS_META[f].label;
-              return (
-                <button key={f || 'all'} onClick={() => setStatus(f)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${status === f ? 'bg-teal-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          <Card className="rounded-2xl border-0 shadow-sm py-0">
-            <CardContent className="p-0 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-xs text-muted-foreground border-b bg-slate-50/60">
-                    <th className="px-4 py-2.5 font-medium">任务</th>
-                    <th className="px-4 py-2.5 font-medium">学生</th>
-                    <th className="px-4 py-2.5 font-medium">作业</th>
-                    <th className="px-4 py-2.5 font-medium">课程 / 题型</th>
-                    <th className="px-4 py-2.5 font-medium">题目</th>
-                    <th className="px-4 py-2.5 font-medium">状态</th>
-                    <th className="px-4 py-2.5 font-medium">得分</th>
-                    <th className="px-4 py-2.5 font-medium">错误</th>
-                    <th className="px-4 py-2.5 font-medium">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(data?.list ?? []).map((it) => {
-                    const meta = STATUS_META[it.status] || { label: it.status, cls: 'bg-slate-50 text-slate-500 border-slate-200' };
-                    const canRepair = it.status !== 'completed';
-                    return (
-                      <tr key={it.id} className="border-b border-slate-100 hover:bg-slate-50/50">
-                        <td className="px-4 py-2.5 text-xs text-muted-foreground">#{it.id}</td>
-                        <td className="px-4 py-2.5">{it.studentName || `用户${it.questionId}`}</td>
-                        <td className="px-4 py-2.5 max-w-[160px] truncate">{it.assignmentTitle || '-'}</td>
-                        <td className="px-4 py-2.5 max-w-[140px]">
-                          <div className="truncate text-xs">{it.courseName || '-'}</div>
-                          <div className="text-[11px] text-muted-foreground">{it.questionType || '-'}</div>
-                        </td>
-                        <td className="px-4 py-2.5 max-w-[200px] truncate text-xs text-muted-foreground">{it.questionContent || '-'}</td>
-                        <td className="px-4 py-2.5">
-                          <Badge className={meta.cls} variant="outline">{meta.label}{it.retryCount ? ` ·${it.retryCount}次` : ''}</Badge>
-                        </td>
-                        <td className="px-4 py-2.5 font-mono">{it.totalScore ?? '-'}<span className="text-muted-foreground text-xs">/{it.fullScore}</span></td>
-                        <td className="px-4 py-2.5 max-w-[140px] truncate text-xs text-red-500">{it.errorMessage || '-'}</td>
-                        <td className="px-4 py-2.5">
-                          {canRepair ? (
-                            <div className="flex gap-1.5">
-                              <Button size="sm" variant="outline" onClick={() => openRepair(it, 'retry')} className="h-7 text-xs">
-                                <RotateCcw className="w-3 h-3 mr-1" />重试
-                              </Button>
-                              <Button size="sm" variant="ghost" onClick={() => openRepair(it, 'force_complete')} className="h-7 text-xs text-emerald-600">
-                                <Zap className="w-3 h-3 mr-1" />强制完成
-                              </Button>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">-</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {(data?.list.length === 0) && (
-                    <tr><td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
-                      暂无批改任务——学生提交含主观题的作业后，系统会自动生成 AI 批改任务并入队，此处即可查看进度与结果。
-                    </td></tr>
-                  )}
-                </tbody>
-              </table>
-              {data && data.pagination.totalPages > 1 && (
-                <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100">
-                  <span className="text-xs text-muted-foreground">共 {data.pagination.total} 条</span>
-                  <div className="flex gap-2 items-center">
-                    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => load(page - 1, status)}>上一页</Button>
-                    <span className="text-xs">{page} / {data.pagination.totalPages}</span>
-                    <Button size="sm" variant="outline" disabled={page >= data.pagination.totalPages} onClick={() => load(page + 1, status)}>下一页</Button>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </>
-      )}
-
-      {/* 修复对话框 */}
-      <Dialog open={repairTarget !== null} onOpenChange={(o) => { if (!o) { setRepairTarget(null); setForceScore(''); } }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{repairType === 'retry' ? '重试批改任务' : '强制完成批改任务'}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              任务 #{repairTarget?.id}（{repairTarget?.studentName} · {repairTarget?.assignmentTitle}）：当前状态 {repairTarget ? (STATUS_META[repairTarget.status]?.label ?? repairTarget.status) : ''}
-            </p>
-            {repairType === 'force_complete' && (
-              <div>
-                <label className="text-xs text-muted-foreground">强制完成分数（0~{repairTarget?.fullScore}）</label>
-                <Input type="number" min={0} max={repairTarget?.fullScore ?? 100} value={forceScore}
-                  onChange={(e) => setForceScore(e.target.value)} placeholder={`留空则沿用 ${repairTarget?.totalScore ?? 0} 分`} className="mt-1" />
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setRepairTarget(null); setForceScore(''); }}>取消</Button>
-            <Button onClick={() => onRepair(repairType)} disabled={saving}>
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-              确认{repairType === 'retry' ? '重试' : '强制完成'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
+  return <Suspense fallback={<AsyncState state="loading"/>}><QueueList/></Suspense>;
 }

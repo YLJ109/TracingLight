@@ -1,16 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
-import { assignment, gradingTask } from '@/storage/database/shared/schema';
-import { requireAuth } from '@/lib/server-auth';
+import { hasPendingRelease } from '@/lib/visible-errors';
+import { assignment, course, answer } from '@/storage/database/shared/schema';
+import { rosterStats } from '@/services/assignment-roster';
+import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, and } from 'drizzle-orm';
 import { writeAudit } from '@/lib/audit';
 
-async function getOwnedAssignment(userId: number, assignmentId: number) {
-  const db = getDb();
-  return (await db.select().from(assignment)
-    .where(and(eq(assignment.id, assignmentId), eq(assignment.teacher_id, userId)))
-    .limit(1)
-    .execute())[0];
+function getOwnedAssignment(userId: number, assignmentId: number) {
+  if (!Number.isSafeInteger(assignmentId) || assignmentId < 1) return;
+  return getDb().select({ work: assignment }).from(assignment)
+    .innerJoin(course, eq(course.id, assignment.course_id))
+    .where(and(eq(assignment.id, assignmentId), eq(assignment.teacher_id, userId),
+      eq(course.teacher_id, userId))).get()?.work;
 }
 
 // GET /api/teacher/assignments/[id]/publish-grades - 查询该作业成绩是否已发布
@@ -19,12 +21,12 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireAuth(request, 'teacher');
-    if (!user) return NextResponse.json({ error: '未登录' }, { status: 401 });
+    const { user, status } = await requireAuthWithStatus(request, 'teacher');
+    if (!user) return NextResponse.json({ error: status === 401 ? '未登录' : '无权限' }, { status });
     const { id } = await params;
-    const row = await getOwnedAssignment(user.userId, Number(id));
+    const row = getOwnedAssignment(user.userId, Number(id));
     if (!row) return NextResponse.json({ error: '作业不存在或无权限' }, { status: 404 });
-    return NextResponse.json({ success: true, grades_published: !!Number(row.grades_published) });
+    return NextResponse.json({ success: true, grades_published: !!row.grades_published && !hasPendingRelease(row.id) });
   } catch (e) {
     if (e && typeof (e as { status?: number }).status === 'number') return e as NextResponse;
     console.error('Get publish-grades error:', e);
@@ -38,41 +40,38 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireAuth(request, 'teacher');
-    if (!user) return NextResponse.json({ error: '未登录' }, { status: 401 });
+    const { user, status } = await requireAuthWithStatus(request, 'teacher');
+    if (!user) return NextResponse.json({ error: status === 401 ? '未登录' : '无权限' }, { status });
     const { id } = await params;
     const assignmentId = Number(id);
 
     // 归属校验：仅作业创建教师可发布
-    const row = await getOwnedAssignment(user.userId, assignmentId);
+    const row = getOwnedAssignment(user.userId, assignmentId);
     if (!row) return NextResponse.json({ error: '作业不存在或无权限' }, { status: 404 });
 
-    // 前置校验：至少存在一条已完成批改的成绩，避免发布「空成绩」
-    const gradedCount = (await getDb().select({ id: gradingTask.id })
-      .from(gradingTask)
-      .where(and(eq(gradingTask.assignment_id, assignmentId), eq(gradingTask.status, 'completed')))
-      .execute()).length;
-    if (gradedCount === 0) {
-      return NextResponse.json({ error: '该作业还没有批改完成的成绩，请先完成批改后再发布' }, { status: 400 });
+    if (row.grades_published && !hasPendingRelease(assignmentId)) return NextResponse.json({ success: true, grades_published: true });
+    const students = rosterStats(user.userId, row.course_id, assignmentId, (row.question_ids as number[]) || []);
+    const unfinished = students.filter(student => student.status === 'submitted').length;
+    if (unfinished) {
+      return NextResponse.json({ error: '仍有提交未完成批改，请复核后再公布', unfinished }, { status: 409 });
+    }
+    if (!students.some(student => student.status === 'completed')) {
+      return NextResponse.json({ error: '暂无已完整批改的作业' }, { status: 400 });
     }
 
-    await getDb().update(assignment).set({ grades_published: true }).where(eq(assignment.id, assignmentId)).execute();
+    getDb().transaction(tx=>{
+      tx.update(assignment).set({ grades_published: true }).where(eq(assignment.id, assignmentId)).run();
+      tx.update(answer).set({release_pending:false}).where(and(eq(answer.assignment_id,assignmentId),eq(answer.release_pending,true))).run();
+    });
+    await writeAudit({
+      operatorId: user.userId,
+      operatorName: user.username,
+      action: 'assignment_grades_published',
+      targetType: 'assignment',
+      targetId: assignmentId,
+      detail: '公布作业成绩 ' + row.title.slice(0, 50),
+    });
     saveDb();
-
-    // 公布作业成绩埋点（静默，失败不影响响应）
-    try {
-      writeAudit({
-        operatorId: user.userId,
-        operatorName: user.username,
-        action: 'assignment_grades_published',
-        targetType: 'assignment',
-        targetId: assignmentId,
-        detail: `公布作业「${String(row.title).slice(0, 50)}」成绩`,
-      });
-    } catch (auditErr) {
-      console.error('Assignment publish-grades audit error:', auditErr);
-    }
-
     return NextResponse.json({ success: true, grades_published: true });
   } catch (e) {
     if (e && typeof (e as { status?: number }).status === 'number') return e as NextResponse;

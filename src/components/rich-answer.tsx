@@ -7,6 +7,7 @@
  * 输出受控 HTML（提交前由 sanitizeRichHTML 清洗）。
  */
 
+import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
 import { useRef, useEffect } from 'react';
 import {
   Bold, Italic, Underline, Code, Code2, Sigma, Table,
@@ -46,6 +47,7 @@ function ToolBtn({ title, onClick, children }: { title: string; onClick: () => v
 }
 
 export default function RichAnswer({ value, onChange, readOnly, placeholder }: RichAnswerProps) {
+  const uiText=useUiText();
   const ref = useRef<HTMLDivElement>(null);
   const imgWidthRef = useRef<'30%' | '55%' | '90%'>('55%');
 
@@ -101,7 +103,7 @@ export default function RichAnswer({ value, onChange, readOnly, placeholder }: R
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 3 * 1024 * 1024) {
-      alert('图片不能超过 3MB');
+      alert(localMessage('图片不能超过 3MB'));
       e.target.value = '';
       return;
     }
@@ -119,42 +121,42 @@ export default function RichAnswer({ value, onChange, readOnly, placeholder }: R
       {/* 工具栏 */}
       {!readOnly && (
         <div className="flex items-center flex-wrap gap-0.5 px-2 py-1.5 bg-slate-200/70 border-b border-slate-300">
-          <ToolBtn title="加粗" onClick={() => exec('bold')}><Bold className="w-4 h-4" /></ToolBtn>
-          <ToolBtn title="斜体" onClick={() => exec('italic')}><Italic className="w-4 h-4" /></ToolBtn>
-          <ToolBtn title="下划线" onClick={() => exec('underline')}><Underline className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("加粗")} onClick={() => exec('bold')}><Bold className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("斜体")} onClick={() => exec('italic')}><Italic className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("下划线")} onClick={() => exec('underline')}><Underline className="w-4 h-4" /></ToolBtn>
           <div className="w-px h-5 bg-slate-300 mx-1" />
-          <ToolBtn title="行内代码" onClick={() => insertCode(false)}><Code className="w-4 h-4" /></ToolBtn>
-          <ToolBtn title="代码块" onClick={() => insertCode(true)}><Code2 className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("行内代码")} onClick={() => insertCode(false)}><Code className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("代码块")} onClick={() => insertCode(true)}><Code2 className="w-4 h-4" /></ToolBtn>
           <div className="w-px h-5 bg-slate-300 mx-1" />
-          <ToolBtn title="行内公式（LaTeX，如 $f(x)$）" onClick={() => insertFormula(false)}><Sigma className="w-4 h-4" /></ToolBtn>
-          <ToolBtn title="独立公式（LaTeX）" onClick={() => insertFormula(true)}>
+          <ToolBtn title={uiText("行内公式（LaTeX，如 $f(x)$）")} onClick={() => insertFormula(false)}><Sigma className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("独立公式（LaTeX）")} onClick={() => insertFormula(true)}>
             <span className="text-xs font-bold px-0.5">∫x</span>
           </ToolBtn>
           <div className="w-px h-5 bg-slate-300 mx-1" />
-          <ToolBtn title="插入表格" onClick={insertTable}><Table className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("插入表格")} onClick={insertTable}><Table className="w-4 h-4" /></ToolBtn>
           {/* 图片上传：宽度三档可选 */}
           <div className="flex items-center gap-1">
             <label
               className="flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-slate-200 text-slate-600 cursor-pointer transition-colors"
-              title="上传图片"
+              title={uiText("上传图片")}
             >
               <ImageIcon className="w-4 h-4" />
               <input type="file" accept="image/*" className="hidden" onChange={onPickImage} />
             </label>
             <select
-              title="图片插入宽度"
+              title={uiText("图片插入宽度")}
               onChange={(e) => { imgWidthRef.current = e.target.value as '30%' | '55%' | '90%'; }}
               defaultValue="55%"
               className="text-xs border border-slate-200 rounded-md px-1 py-1 bg-white outline-none"
             >
-              <option value="30%">图宽 30%</option>
-              <option value="55%">图宽 55%</option>
-              <option value="90%">图宽 90%</option>
+              <option value="30%"><UiLabel>图宽 30%</UiLabel></option>
+              <option value="55%"><UiLabel>图宽 55%</UiLabel></option>
+              <option value="90%"><UiLabel>图宽 90%</UiLabel></option>
             </select>
           </div>
           <div className="w-px h-5 bg-slate-300 mx-1" />
-          <ToolBtn title="撤销" onClick={() => exec('undo')}><Undo2 className="w-4 h-4" /></ToolBtn>
-          <ToolBtn title="清除格式" onClick={() => exec('removeFormat')}><Eraser className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("撤销")} onClick={() => exec('undo')}><Undo2 className="w-4 h-4" /></ToolBtn>
+          <ToolBtn title={uiText("清除格式")} onClick={() => exec('removeFormat')}><Eraser className="w-4 h-4" /></ToolBtn>
         </div>
       )}
 

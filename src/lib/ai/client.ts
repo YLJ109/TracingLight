@@ -1,21 +1,14 @@
-/**
- * AI 客户端 - 智谱 GLM API
- * 基于智谱开放平台 API (https://open.bigmodel.cn)
- */
+import { DEEPSEEK_MODEL, DEEPSEEK_URL, usesDeepSeek } from './provider';
+import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
+import { AIServiceError, AIOutputError, parseStructuredContent } from './contracts';
+import { createHash } from 'node:crypto';
+import { logUsage, reserveModelCall, type UsageContext } from '@/services/model-usage';
 import { getDb } from '@/storage/database/db';
 import { systemConfig } from '@/storage/database/shared/schema';
 
 const ZHIPU_BASE_URL = process.env.ZHIPU_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4';
-const ZHIPU_MODEL = process.env.ZHIPU_MODEL || 'glm-4-flash';
-
-function getApiKey(): string {
-  const key = process.env.ZHIPU_API_KEY;
-  if (!key) {
-    throw new Error('ZHIPU_API_KEY 环境变量未设置，请在 .env 文件中配置智谱 API Key');
-  }
-  return key;
-}
+const ZHIPU_MODEL = process.env.ZHIPU_MODEL || 'glm-4.7-flash';
 
 /**
  * AI 服务未配置错误：前端据此弹窗引导到管理端配置
@@ -32,7 +25,7 @@ export function isAIConfigError(e: unknown): e is AIConfigError {
   return typeof e === 'object' && e !== null && (e as { code?: string }).code === 'AI_NOT_CONFIGURED';
 }
 
-/** 形如占位符/示例的 Key，视为「未配置」，避免拿去调智谱返回 401 */
+/** 形如占位符/示例的 Key，视为「未配置」，避免调用模型返回 401 */
 const PLACEHOLDER_KEYS = [
   'your_zhipu_api_key_here',
   'your_api_key',
@@ -47,12 +40,20 @@ export function isPlaceholderKey(key: string): boolean {
   return PLACEHOLDER_KEYS.includes(key.trim().toLowerCase());
 }
 
-/**
- * 从管理端 system_config 读取 AI 服务配置（DB 优先，env 兜底）
- * 支持管理后台「系统设置」在线切换 API 地址 / Key / 模型，立即生效无需重启。
- * key 约定：ai_base_url / ai_api_key / ai_model
- */
-async function getRuntimeConfig(): Promise<{ apiKey: string; baseUrl: string; model: string }> {
+interface RuntimeConfig {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  pinned?: boolean;
+}
+
+async function getRuntimeConfig(): Promise<RuntimeConfig> {
+  // 地址、密钥和模型成组切换，避免将本机密钥发送至数据库中的旧地址。
+  if (usesDeepSeek()) {
+    const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+    if (!apiKey || isPlaceholderKey(apiKey)) throw new AIConfigError('请管理员检查服务端 DeepSeek 密钥');
+    return { apiKey, baseUrl: DEEPSEEK_URL, model: DEEPSEEK_MODEL, pinned: true };
+  }
   let baseUrl = ZHIPU_BASE_URL;
   let model = ZHIPU_MODEL;
   let apiKey = process.env.ZHIPU_API_KEY || '';
@@ -62,9 +63,11 @@ async function getRuntimeConfig(): Promise<{ apiKey: string; baseUrl: string; mo
     const map = new Map(rows.map((r: { key: string; value: string | null }) => [r.key, r.value]));
     if (map.get('ai_base_url')) baseUrl = String(map.get('ai_base_url'));
     if (map.get('ai_model')) model = String(map.get('ai_model'));
-    if (map.get('ai_api_key')) apiKey = String(map.get('ai_api_key'));
+    const configuredKey = String(map.get('ai_api_key') || '').trim();
+    if (configuredKey && !isPlaceholderKey(configuredKey)) apiKey = configuredKey;
   } catch { /* DB 未就绪 → 用 env 兜底 */ }
   // 空值或占位符都视为「未配置」，给出可操作提示而非拿假 Key 调接口 401
+  apiKey = apiKey.trim();
   if (!apiKey || isPlaceholderKey(apiKey)) throw new AIConfigError();
   return { apiKey, baseUrl, model };
 }
@@ -82,9 +85,10 @@ interface ChatMessage {
 export async function extractTextFromImage(
   imageBase64: string,
   prompt: string,
-  visionModel = 'glm-4v-flash'
+  visionModel = 'glm-4v-flash',
+  context?: UsageContext
 ): Promise<string> {
-  const client = await createAIClient();
+  const client = await createAIClient(undefined, context);
   const dataUrl = imageBase64.startsWith('data:') ? imageBase64 : `data:image/png;base64,${imageBase64}`;
   const response = await client.invoke(
     [
@@ -99,6 +103,7 @@ export async function extractTextFromImage(
 }
 
 interface InvokeOptions {
+  validationAttempt?: number;
   model?: string;
   temperature?: number;
   max_tokens?: number;
@@ -109,90 +114,107 @@ interface StreamChunk {
   content: string;
 }
 
-/**
- * HeaderUtils — 向后兼容，智谱 API 无需特殊请求头
- */
 export const HeaderUtils = {
   extractForwardHeaders(_headers?: Headers | Record<string, string>): Record<string, string> {
-    // 智谱 API 不需要特殊头信息，返回空对象
     return {};
   },
 };
 
-/**
- * 智谱 API 客户端
- */
-class ZhipuClient {
-  private apiKey: string;
-  private baseUrl: string;
-  private defaultModel: string;
+class ChatClient {
+  private readonly pending = new Map<string,Promise<{content:string}>>();
+  constructor(private readonly config: RuntimeConfig, private readonly context?: UsageContext) {}
 
-  constructor(cfg: { apiKey: string; baseUrl: string; model: string }) {
-    this.apiKey = cfg.apiKey;
-    this.baseUrl = cfg.baseUrl;
-    this.defaultModel = cfg.model;
+  private async request(messages: ChatMessage[], options: InvokeOptions, stream: boolean) {
+    const { baseUrl, apiKey, pinned } = this.config;
+    const model = pinned ? this.config.model : options.model ?? this.config.model;
+    const { temperature = 0.3, max_tokens = 4096 } = options;
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        redirect: 'error',
+        body: JSON.stringify({
+          model, messages, temperature, max_tokens,
+          ...(stream ? { stream: true } : {}),
+          ...(stream && pinned ? { stream_options: { include_usage: true } } : {}),
+          ...(pinned || model === 'glm-4.7-flash' ? { thinking: { type: 'disabled' } } : {}),
+        }),
+        signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
+      });
+    } catch {
+      if (options.signal?.aborted) throw new AIServiceError('AI_CANCELLED', 499, '已取消生成');
+      throw new AIServiceError('AI_UNAVAILABLE', 503, 'AI服务连接失败或超时，请稍后重试');
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status === 402 || response.status === 429) throw new AIServiceError('AI_RATE_LIMITED', 429, 'AI服务限流或额度受限，请稍后重试');
+      if (response.status === 401 || response.status === 403) throw new AIServiceError('AI_AUTH_FAILED', 503, 'AI服务认证失败，请管理员检查服务配置');
+      throw new AIServiceError('AI_UNAVAILABLE', 502, 'AI服务暂不可用，请稍后重试');
+    }
+    return { response, model };
   }
 
-  /**
-   * 调用智谱 Chat Completion API（非流式）
-   */
   async invoke(messages: ChatMessage[], options: InvokeOptions = {}): Promise<{ content: string }> {
-    const { model = this.defaultModel, temperature = 0.3, max_tokens = 4096 } = options;
-
-    const response = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature,
-        max_tokens,
-      }),
-      // 防止上游挂起时请求无限悬挂占用资源；60s 仍未响应则中止
-      signal: AbortSignal.timeout(60_000),
-    });
-
-    if (!response.ok) {
-      const errBody = await response.text();
-      throw new Error(`智谱 API 调用失败 (${response.status}): ${errBody}`);
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '';
-    return { content };
+    // Scope reuse to one client. Independent cancellation and Worker retries keep their own semantics.
+    if (options.signal || process.env.AI_EXECUTION_MODE === 'worker') return this.run(messages, options);
+    const key = createHash('sha256').update(JSON.stringify([messages,options])).digest('hex');
+    const existing = this.pending.get(key);
+    if (existing) return existing;
+    const result = this.run(messages,options).finally(()=>this.pending.delete(key));
+    this.pending.set(key,result);
+    return result;
   }
 
-  /**
-   * 流式调用智谱 Chat Completion API
-   */
-  async *stream(messages: ChatMessage[], options: InvokeOptions = {}): AsyncGenerator<StreamChunk> {
-    const { model = this.defaultModel, temperature = 0.3, max_tokens = 4096 } = options;
-
-    const response = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature,
-        max_tokens,
-        stream: true,
-      }),
-      // 由调用方(如 SSE 路由)传入 request.signal：客户端断开时中止上游请求，避免在生成上继续烧钱
-      signal: options.signal,
-    });
-
-    if (!response.ok) {
-      const errBody = await response.text();
-      throw new Error(`智谱 API 流式调用失败 (${response.status}): ${errBody}`);
+  private async run(messages: ChatMessage[], options: InvokeOptions) {
+    if (process.env.AI_EXECUTION_MODE === 'worker') {
+      if (messages.some(message => typeof message.content !== 'string')) {
+        if (usesDeepSeek()) {
+          const direct = new ChatClient(await getRuntimeConfig(), this.context);
+          return direct.invokeDirect(messages, options);
+        }
+        throw new AIServiceError('AI_UNAVAILABLE', 503, '任务模式暂不支持图片输入');
+      }
+      const { invokeWorker } = await import('./worker-client');
+      const routing = {
+        provider: this.config.pinned ? 'deepseek' as const : 'legacy' as const,
+        model: this.config.pinned ? this.config.model : options.model ?? this.config.model,
+      };
+      const release = reserveModelCall();
+      try {
+        const response = await invokeWorker(messages as { role: string; content: string }[], routing, options);
+        logUsage(routing.model,undefined,this.context);
+        return response;
+      } finally { release(); }
     }
+    return this.invokeDirect(messages, options);
+  }
 
+  private async invokeDirect(messages: ChatMessage[], options: InvokeOptions) {
+    const release = reserveModelCall();
+    try {
+      const { response, model } = await this.request(messages, options, false);
+      let data;
+      try { data = await response.json(); } catch { throw new AIOutputError(); }
+      logUsage(model,data?.usage,this.context);
+      const choice = data?.choices?.[0];
+      if (choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter') throw new AIOutputError();
+      const content = choice?.message?.content;
+      if (typeof content !== 'string' || !content.trim()) throw new AIOutputError();
+      return { content };
+    } finally { release(); }
+  }
+
+  async *stream(messages: ChatMessage[], options: InvokeOptions = {}): AsyncGenerator<StreamChunk> {
+    const direct = process.env.AI_EXECUTION_MODE === 'worker' ? new ChatClient(await getRuntimeConfig(), this.context) : this;
+    const release = reserveModelCall();
+    try { yield* direct.streamDirect(messages, options); }
+    finally { release(); }
+  }
+
+  private async *streamDirect(messages: ChatMessage[], options: InvokeOptions = {}): AsyncGenerator<StreamChunk> {
+    const { response, model } = await this.request(messages, options, true);
+    let usage: Parameters<typeof logUsage>[1];
     const reader = response.body?.getReader();
     if (!reader) throw new Error('无法获取响应流');
 
@@ -202,7 +224,10 @@ class ZhipuClient {
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          if (this.config.pinned) throw new AIOutputError();
+          break;
+        }
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
@@ -214,28 +239,35 @@ class ZhipuClient {
           const jsonStr = trimmed.slice(6);
           if (jsonStr === '[DONE]') return;
 
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const delta = parsed.choices?.[0]?.delta;
-            if (delta?.content) {
-              yield { content: delta.content };
-            }
-          } catch {
-            // 跳过无法解析的行
+          let parsed;
+          try { parsed = JSON.parse(jsonStr); } catch { throw new AIOutputError(); }
+          if (parsed.usage) usage = parsed.usage;
+          const choice = parsed.choices?.[0];
+          if (choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter') {
+            throw new AIOutputError();
           }
+          const content = choice?.delta?.content;
+          if (typeof content === 'string' && content) yield { content };
         }
       }
     } finally {
+      logUsage(model, usage, this.context);
+      await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
   }
 }
 
-/**
- * 创建智谱 AI 客户端
- */
-export async function createAIClient(_headers?: Record<string, string>): Promise<ZhipuClient> {
-  return new ZhipuClient(await getRuntimeConfig());
+export async function createAIClient(_headers?: Record<string, string>, context?: UsageContext): Promise<ChatClient> {
+  if (process.env.AI_EXECUTION_MODE === 'worker') {
+    // Only model selection crosses the queue. Credentials and endpoints stay on the Worker.
+    const pinned = usesDeepSeek();
+    const model = pinned ? DEEPSEEK_MODEL : getDb()
+      .select({ value: systemConfig.value }).from(systemConfig)
+      .where(eq(systemConfig.key, 'ai_model')).get()?.value?.trim() || ZHIPU_MODEL;
+    return new ChatClient({ apiKey: '', baseUrl: '', model, pinned },context);
+  }
+  return new ChatClient(await getRuntimeConfig(), context);
 }
 
 /**
@@ -243,61 +275,41 @@ export async function createAIClient(_headers?: Record<string, string>): Promise
  * 保持与原接口完全兼容
  */
 export async function invokeStructured<T>(
-  client: ZhipuClient,
+  client: ChatClient,
   systemPrompt: string,
   userPrompt: string,
-  temperature = 0.3
+  temperature = 0.3,
+  validate?: (value: unknown) => T,
+  options: InvokeOptions = {},
 ): Promise<T> {
-  // 免费模型偶发输出带杂讯/截断的 JSON，导致一次解析失败。用「首轮 + 严格化低温度重试」压制偶发失败：
-  // 首轮用传入温度；失败后的重试降为 0.1（更稳定）并追加"只输出单个 JSON"约束（智谱 API 无状态，重新携带全量消息即可）。
-  const maxAttempts = 3;
-  let lastError: Error | null = null;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const messages: Array<{ role: 'system' | 'user'; content: string }> = [
-      { role: 'system' as const, content: systemPrompt },
-      { role: 'user' as const, content: userPrompt },
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const messages: ChatMessage[] = [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
     ];
-    // 非首轮：强制只回单个 JSON 对象，禁止任何解释/代码块标记；并用低温度提升一致性
-    if (attempt > 1) {
-      messages.push({
-        role: 'user' as const,
-        content: '\n（注意：刚才的输出解析失败。请只输出一个完整、合法的 JSON 对象，不要包含任何解释、Markdown 代码块标记或多余文字，所有字符串需正确转义。）',
-      });
+    if (attempt) messages.push({ role: 'user', content: '上一份输出未通过格式或业务校验。请严格按要求返回完整JSON，核对题型、数量、答案及满分，不输出解释性前后文。' });
+    try {
+      const response = await client.invoke(messages, { ...options, validationAttempt: attempt, temperature: attempt ? 0.1 : temperature });
+      const value = parseStructuredContent(response.content);
+      return validate ? validate(value) : value as T;
+    } catch (error) {
+      // Never log model/student content or retry authentication, network and quota failures.
+      if (!(error instanceof AIOutputError) || attempt === 2) throw error;
     }
-    const retryTemp = attempt === 1 ? temperature : 0.1;
-
-    const response = await client.invoke(messages, { temperature: retryTemp });
-    const content = response.content;
-
-    // 依次尝试从代码块 / 数组 / 对象提取 JSON
-    const codeBlockMatch = content.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-    if (codeBlockMatch) {
-      try { return JSON.parse(codeBlockMatch[1].trim()) as T; } catch { /* 继续 */ }
-    }
-    const arrayMatch = content.match(/\[[\s\S]*\]/);
-    if (arrayMatch) {
-      try { return JSON.parse(arrayMatch[0]) as T; } catch { /* 继续 */ }
-    }
-    const objMatch = content.match(/\{[\s\S]*\}/);
-    if (objMatch) {
-      try { return JSON.parse(objMatch[0]) as T; } catch { /* 继续 */ }
-    }
-
-    lastError = new Error(`Failed to parse structured output: ${content.substring(0, 200)}`);
-    console.error('invokeStructured parse failed (attempt ' + attempt + '). length=' + content.length + ' tail=' + JSON.stringify(content.slice(-100)));
   }
-
-  throw lastError || new Error('结构化输出解析失败');
+  throw new AIOutputError();
 }
 
 /**
  * 统一处理：AI 服务未配置 → 503 + code，供前端弹窗引导到管理端配置；其他错误返回 null 走原逻辑
  */
 export function aiErrorResponse(e: unknown): NextResponse | null {
+  if (e instanceof AIServiceError) {
+    return NextResponse.json({ success: false, code: e.code, error: e.message }, { status: e.status });
+  }
   if (isAIConfigError(e)) {
     return NextResponse.json(
-      { code: 'AI_NOT_CONFIGURED', error: 'AI 服务未配置：请管理员登录后前往「管理端 → 系统设置 → AI 服务配置」填写 API 地址与 Key' },
+      { code: 'AI_NOT_CONFIGURED', error: 'AI 服务未配置，请联系管理员检查模型密钥' },
       { status: 503 }
     );
   }

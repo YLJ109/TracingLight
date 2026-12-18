@@ -1,71 +1,56 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
-title TracingLight Database Reset
-cd /d "%~dp0"
+setlocal EnableExtensions DisableDelayedExpansion
+cd /d "%~dp0" || exit /b 1
+node -e "if(+process.versions.node.split('.')[0]<22)process.exit(1)" || goto fail
+if not "%~4"=="" goto usage
+if /i "%~1"=="empty" goto empty
+if not "%~3"=="" goto usage
+if "%~1"=="" if not "%~2"=="" goto usage
+if "%~1"=="" goto default
+if /i "%~1"=="scenarios" goto scenarios
+if /i not "%~1"=="demo" goto usage
+if "%~2"=="" goto fresh
+node --import tsx src/storage/database/seed.ts --output "%~2" || goto fail
+exit /b 0
 
-echo.
-echo  ============================================
-echo    TracingLight - Database Reset (Fresh)
-echo  ============================================
-echo.
-echo   WARNING: All data will be replaced with
-echo   fresh demo data (accounts stay the same).
-echo.
-set /p CONFIRM="  Type Y to continue: "
-if /i not "!CONFIRM!"=="Y" (
-    echo  Cancelled.
-    pause
-    exit /b 0
+:scenarios
+if "%~2"=="" (
+  node --import tsx src/storage/database/seed.ts --scenarios || goto fail
+) else (
+  node --import tsx src/storage/database/seed.ts --scenarios --output "%~2" || goto fail
 )
+exit /b 0
 
-REM ---------- 0. Make sure server is not running ----------
-netstat -ano | findstr /R /C:":5000 .*LISTENING" >nul 2>nul
-if not errorlevel 1 (
-    echo  [ERROR] The server is running on port 5000.
-    echo          Stop it first (close the server window, or
-    echo          run: taskkill /PID ^<number^> /F after netstat -ano ^| findstr :5000^)
-    echo          Otherwise the old data would be written back.
-    pause
-    exit /b 1
-)
+:fresh
+node --import tsx src/storage/database/seed.ts --fresh || goto fail
+exit /b 0
 
-REM ---------- 1. Check dependencies ----------
-where node >nul 2>nul
-if errorlevel 1 (
-    echo  [ERROR] Node.js is not installed.
-    pause
-    exit /b 1
-)
-if not exist "node_modules" (
-    echo  [ERROR] Dependencies not installed. Run setup.bat first.
-    pause
-    exit /b 1
-)
+:default
+node --import tsx src/storage/database/seed.ts || goto fail
+exit /b 0
 
-REM ---------- 2. Reset PostgreSQL data ----------
-echo  [1/2] Truncating all PostgreSQL tables...
-del /q "data\.pg_seeded" 2>nul
-if not exist "data" mkdir data
-echo.
+:empty
+if "%~2"=="--admin" goto admin
+if not "%~3"=="" if not "%~3"=="--admin" goto usage
+if "%~2"=="" goto blank
+node --import tsx src/storage/database/empty.ts --output "%~2" %~3 || goto fail
+exit /b 0
 
-REM ---------- 3. Seed ----------
-echo  [2/2] Pushing schema + seeding database, please wait...
-call npx drizzle-kit push >nul 2>&1
-call npx tsx src/storage/database/seed.ts
-if errorlevel 1 (
-    echo.
-    echo  [ERROR] Seed failed. Check PostgreSQL is reachable.
-    pause
-    exit /b 1
-)
-echo. > "data\.pg_seeded"
+:admin
+if not "%~3"=="" goto usage
+node --import tsx src/storage/database/empty.ts --admin || goto fail
+exit /b 0
 
-echo.
-echo  ============================================
-echo    Database reset complete!
-echo    Next: run start.bat  ^(http://localhost:5000^)
-echo    Demo accounts: admin/123456, teacher_0_0, stu_0_2
-echo  ============================================
-echo.
-pause
-endlocal
+:blank
+if not "%~3"=="" goto usage
+node --import tsx src/storage/database/empty.ts || goto fail
+exit /b 0
+
+:usage
+echo Usage: init-db.bat [demo [new-file] ^| scenarios [new-file] ^| empty [new-file] [--admin]]
+echo Set TL_ADMIN_USERNAME and TL_ADMIN_PASSWORD for --admin. TL_ADMIN_NAME is optional.
+exit /b 1
+
+:fail
+echo [ERROR] init-db failed. Check Node 22+, pnpm and the errors above. Run setup.bat for initial deployment.
+exit /b 1

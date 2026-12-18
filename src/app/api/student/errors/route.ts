@@ -1,3 +1,5 @@
+import { savedErrorAnalysis } from '@/lib/ai/contracts';
+import { visibleErrors } from '@/lib/visible-errors';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
@@ -16,7 +18,7 @@ export async function GET(request: NextRequest) {
     const courseId = searchParams.get('course_id') ? parseInt(searchParams.get('course_id')!, 10) : null;
 
     // 数据归属强制绑定当前登录用户，杜绝越权（IDOR）
-    const conditions = [eq(errorBook.student_id, user.userId)];
+    const conditions = [visibleErrors(user.userId)];
     if (reviewStatus) conditions.push(eq(errorBook.review_status, reviewStatus));
     if (kpId) conditions.push(eq(errorBook.knowledge_point_id, kpId));
 
@@ -127,6 +129,7 @@ export async function GET(request: NextRequest) {
 
       return {
         ...e,
+        aiAnalysis:e.similar_questions && q?savedErrorAnalysis(e,q.question_type):null,
         question_content: q?.content || e.content || '题目加载中...',
         question_type: q?.question_type || '',
         question_options: q?.options || null,
@@ -139,8 +142,8 @@ export async function GET(request: NextRequest) {
           ? (questionNo.get(`${e.assignment_id}_${e.question_id}`) ?? null)
           : null,
         // 今日是否到期待复习：未掌握 且 到期时间已到（间隔复习排期）
-        due: e.review_status !== 'mastered' && !!e.reviewed_at
-          ? new Date(e.reviewed_at).getTime() <= Date.now()
+        due: e.review_status !== 'mastered' && !!e.next_review_at
+          ? Date.parse(e.next_review_at.includes(' ')?e.next_review_at.replace(' ','T')+'Z':e.next_review_at) <= Date.now()
           : false,
       };
     });
@@ -173,7 +176,7 @@ export async function PATCH(request: NextRequest) {
     // 校验错题归属当前用户，防止越权修改他人错题
     const target = await db.select({ id: errorBook.id, student_id: errorBook.student_id })
       .from(errorBook)
-      .where(eq(errorBook.id, Number(error_id)))
+      .where(visibleErrors(user.userId, Number(error_id)))
       .limit(1)
       .execute();
     if (!target[0] || target[0].student_id !== user.userId) {

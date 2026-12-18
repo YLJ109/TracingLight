@@ -1,20 +1,23 @@
 'use client';
 
+import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
+import { Dialog, DialogContent, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Table, TableRow, TableHeader, TableHead, TableBody, TableCell } from '@/components/ui/table';
+import { AsyncState } from '@/components/ui/async-state';
+import { PageFrame, MetricStrip, Toolbar, SearchField, ChoiceField } from '@/components/ui/workspace';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Progress } from '@/components/ui/progress';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
 import { SetActiveNav } from '@/components/app-shell';
 import { formatDateTime, formatRelative } from '@/lib/date';
 import { BackButton } from '@/components/ui/back-button';
-import { Users, RefreshCw, GraduationCap, TriangleAlert, Timer, BellRing } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { CaptureHistory } from '@/features/exams/capture-history';
+import { RefreshCw, Timer, BellRing } from 'lucide-react';
 
 interface MonitorStudent {
   student: { id: number; real_name: string; username: string; class_name: string };
@@ -27,11 +30,14 @@ interface MonitorStudent {
     fullscreen_exit_count: number; face_verified: boolean; face_strategy: string | null;
     submitted_via: string | null; device_fp: string | null;
   } | null;
-  events: Array<{ id: number; type: string; severity: string; detail: unknown; created_at: string }>;
+  last_heartbeat_at: string | null;
+  heartbeat_gap_seconds:number | null;
+  reentry_count:number;
+  events: Array<{ id: number; type: string; severity: string; detail: {gap_seconds?:number}|null; created_at: string }>;
   recent_event: { type: string; severity: string; created_at: string } | null;
 }
 interface MonitorPayload {
-  exam: { id: number; title: string; status: string; start_at: string; end_at: string | null; config: unknown };
+  exam: { id: number; title: string; status: string; start_at: string; end_at: string | null; config: {capture_enabled?:boolean;require_face?:boolean}|null };
   rows: MonitorStudent[];
 }
 
@@ -39,12 +45,15 @@ const STATE_META: Record<string, { label: string; cls: string }> = {
   active: { label: '进行中', cls: 'bg-teal-100 text-teal-700' },
   expired: { label: '超时', cls: 'bg-red-100 text-red-600' },
   submitted: { label: '已交卷', cls: 'bg-indigo-100 text-indigo-700' },
-  pending: { label: '未开始', cls: 'bg-slate-100 text-slate-500' },
+  pending: { label: '未开始', cls: 'bg-slate-100 text-muted-foreground' },
   paused: { label: '暂停', cls: 'bg-amber-100 text-amber-700' },
   absent: { label: '缺考', cls: 'bg-amber-50 text-amber-600' },
 };
 
 const EVENT_LABELS: Record<string, string> = {
+  entry:'进入考试',reentry:'重新入场',heartbeat_restored:'心跳恢复',
+  capture_started:'开始共享',capture_stopped:'停止共享',capture_denied:'未获授权',capture_mismatch:'共享范围不符',
+  capture_failed:'截图失败',overlay:'页面遮挡',script_blocked:'脚本拦截',
   switch_away: '切屏', fullscreen_exit: '退全屏', fullscreen_revoke: '取消全屏', devtools: '开发者工具',
   copy: '复制', paste: '粘贴', blur: '失焦', face_absent: '人脸离席', multi_face: '多人脸',
   device_change: '换设备', zoom: '缩放', resize: '窗口缩放',
@@ -59,48 +68,55 @@ function isAbnormal(row: MonitorStudent): boolean {
 }
 
 export default function ExamMonitorPage() {
+  const uiText=useUiText();
   const { id } = useParams() as { id: string };
   const router = useRouter();
   const [exam, setExam] = useState<MonitorPayload['exam'] | null>(null);
-  const rowsRef = useRef<MonitorStudent[]>([]);
   const [rows, setRows] = useState<MonitorStudent[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [acting, setActing] = useState(false);
-  const [hovered, setHovered] = useState<number | null>(null);
   const [extendVal, setExtendVal] = useState('5');
 
+  const [query,setQuery]=useState('');
+  const [filter,setFilter]=useState('all');
+  const [failure,setFailure]=useState('');
+  const [ending,setEnding]=useState(false);
+  const latest=useRef(0);
   const applyRows = useCallback((next: MonitorStudent[]) => {
-    rowsRef.current = next;
     setRows(next);
     // 清理已不存在的选中项
     setSelected((prev) => {
-      const ids = new Set(next.map((r) => r.student.id));
+      const ids = new Set(next.filter(r=>r.state==='active').map((r) => r.student.id));
       return new Set([...prev].filter((x) => ids.has(x)));
     });
   }, []);
 
-  const load = useCallback(async (silent: boolean) => {
+  const load = useCallback(async () => {
+    const request=++latest.current;
     try {
       const res = await apiFetch(`/api/teacher/exams/${id}/monitor`);
+      if (request!==latest.current)return;
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        if (!silent) toast.error(j.error || '加载失败');
+        setFailure(j.error||'加载失败');
         return;
       }
       const j: MonitorPayload = await res.json();
+      setFailure('');
+      if(request!==latest.current)return;
       setExam(j.exam);
       applyRows(j.rows);
     } catch {
-      if (!silent) toast.error('网络异常');
+      if(request===latest.current)setFailure('监考数据刷新失败');
     } finally {
-      setLoading(false);
+      if(request===latest.current)setLoading(false);
     }
   }, [id, applyRows]);
 
   useEffect(() => {
-    load(false);
-    const timer = setInterval(() => load(true), 5000);
+    void load();
+    const timer = setInterval(() => void load(), 5000);
     return () => clearInterval(timer);
   }, [load]);
 
@@ -110,12 +126,14 @@ export default function ExamMonitorPage() {
     const submitted = rows.filter((r) => r.state === 'submitted').length;
     const abnormal = rows.filter(isAbnormal).length;
     return { total, active, submitted, abnormal };
-  }, [rows]);
-
-  const allSelected = rows.length > 0 && selected.size === rows.length;
+  },[rows]);
+  const visible=rows.filter(r=>(filter==='all'||(filter==='risk'?isAbnormal(r):r.state===filter))&&
+    [r.student.real_name,r.student.username,r.student.class_name].join(' ').includes(query.trim()));
+  const active=visible.filter(r=>r.state==='active');
+  const allSelected=!!active.length && active.every(r=>selected.has(r.student.id));
 
   const toggleAll = (checked: boolean) => {
-    if (checked) setSelected(new Set(rows.map((r) => r.student.id)));
+    if (checked) setSelected(new Set(active.map((r) => r.student.id)));
     else setSelected(new Set());
   };
   const toggleOne = (sid: number, checked: boolean) => {
@@ -127,170 +145,115 @@ export default function ExamMonitorPage() {
   };
 
   const doAction = async (action: 'terminate' | 'extend' | 'remind', extraMinutes?: number) => {
-    if (selected.size === 0) { toast.error('请先选择考生'); return; }
+    if (selected.size === 0) { toast.error(localMessage('请先选择考生')); return; }
     setActing(true);
     try {
       const body: Record<string, unknown> = { action, student_ids: [...selected] };
-      if (action === 'extend') body.extra_minutes = Number(extraMinutes) || 5;
+      if (action === 'extend') body.extra_minutes = extraMinutes;
       const res = await apiFetch(`/api/teacher/exams/${id}/monitor`, { method: 'POST', body: JSON.stringify(body) });
       const j = await res.json();
-      if (!res.ok) { toast.error(j.error || '操作失败'); return; }
-      if (action === 'terminate') toast.success(`已结束 ${selected.size} 名考生的考试`);
-      else if (action === 'extend') toast.success(`已为 ${selected.size} 名考生延长 ${j.extended || selected.size} 分钟`);
-      else toast.success(`已向 ${selected.size} 名考生发送提醒`);
+      if (!res.ok) { toast.error(localMessage(j.error || '操作失败')); return; }
+      if (action === 'terminate') toast.success(localMessage(`已结束 ${selected.size} 名考生的考试`));
+      else if (action === 'extend') toast.success(localMessage(`已为 ${selected.size} 名考生延长 ${extraMinutes} 分钟`));
+      else toast.success(localMessage(`已向 ${selected.size} 名考生发送提醒`));
       setSelected(new Set());
-      load(true);
-    } catch { toast.error('网络异常'); }
-    setActing(false);
+      void load();
+    } catch { toast.error(localMessage('网络异常')); } finally {setActing(false);setEnding(false);}
+
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 animate-fade-in-up">
+    <PageFrame>
       <SetActiveNav href="/teacher/exams" />
-      <div className="flex items-center gap-3 flex-wrap">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3">
         <BackButton to="/teacher/exams" />
-        <h1 className="text-xl font-bold bg-gradient-to-r from-violet-700 to-teal-600 bg-clip-text text-transparent">实时监考台</h1>
-        <Badge className="bg-gradient-to-r from-violet-600 to-teal-600 text-white">{exam?.title || '…'}</Badge>
-        {exam?.status === 'active' && <Badge className="bg-teal-100 text-teal-700 animate-pulse">考试进行中</Badge>}
+        <h1 className="text-lg font-semibold text-foreground"><UiLabel>实时监考台</UiLabel></h1>
+        <Badge className="bg-accent text-primary whitespace-normal break-all">{exam?.title || '…'}</Badge>
+        {exam?.status === 'active' && <Badge className="bg-teal-100 text-teal-700 animate-pulse"><UiLabel>考试进行中</UiLabel></Badge>}
         <div className="flex-1" />
-        <Button variant="outline" onClick={() => load(false)} className="cursor-pointer"><RefreshCw className="w-4 h-4" />刷新</Button>
-        <Button variant="outline" onClick={() => router.push(`/teacher/exams/${id}`)} className="cursor-pointer">考试详情</Button>
+        <Button variant="outline" onClick={load} className="cursor-pointer"><RefreshCw className="w-4 h-4" /><UiLabel>刷新</UiLabel></Button>
+        <Button variant="outline" onClick={() => router.push(`/teacher/exams/${id}`)} className="cursor-pointer"><UiLabel>考试详情</UiLabel></Button>
       </div>
 
       {/* 统计数据卡 */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[
-          { label: '总报考', value: stats.total, icon: Users, cls: 'from-violet-500 to-indigo-500' },
-          { label: '进行中', value: stats.active, icon: Timer, cls: 'from-teal-500 to-emerald-500' },
-          { label: '已交卷', value: stats.submitted, icon: GraduationCap, cls: 'from-indigo-500 to-blue-500' },
-          { label: '异常', value: stats.abnormal, icon: TriangleAlert, cls: 'from-rose-500 to-red-500' },
-        ].map((s) => (
-          <Card key={s.label} className="border-slate-200/60 shadow-sm overflow-hidden">
-            <div className="p-4 flex items-center gap-3">
-              <div className={cn('w-10 h-10 rounded-xl bg-gradient-to-br text-white flex items-center justify-center shadow-md', s.cls)}>
-                <s.icon className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-xs text-slate-400">{s.label}</p>
-                <p className={cn('text-2xl font-bold', s.label === '异常' ? 'text-rose-500' : 'text-slate-800')}>{s.value}</p>
-              </div>
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      {/* 工具条 */}
-      <Card className="border-slate-200/60 shadow-sm">
-        <div className="p-4 flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm text-slate-500 cursor-pointer">
+      <MetricStrip items={[
+        {label:'报考人数',value:stats.total},{label:'作答中',value:stats.active},
+        {label:'已交卷',value:stats.submitted},{label:'异常',value:stats.abnormal},
+      ]}/>
+      <Toolbar>
+        <SearchField className="w-full sm:w-44" placeholder={uiText("搜索考生或班级")} value={query} onChange={e=>{setQuery(e.target.value);setSelected(new Set());}}/>
+        <ChoiceField label={uiText("监考状态")} className="w-32" value={filter} onChange={value=>{setFilter(value);setSelected(new Set());}}
+          options={[{value:'all',label:'全部状态'},{value:'risk',label:'异常'},...Object.entries(STATE_META).map(([value,m])=>({value,label:m.label}))]}/>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
             <Checkbox checked={allSelected} onCheckedChange={(v: boolean) => toggleAll(!!v)} />
-            全选
+            <UiLabel>全选作答中</UiLabel>
           </label>
-          <span className="text-sm text-slate-400">已选 <b className="text-violet-600">{selected.size}</b> 人</span>
+          <span className="text-sm text-muted-foreground"><UiLabel>已选</UiLabel> <b className="text-primary">{selected.size}</b> <UiLabel>人</UiLabel></span>
           <div className="flex-1" />
-          <Button variant="destructive" size="sm" disabled={selected.size === 0 || acting} onClick={() => doAction('terminate')} className="cursor-pointer">
-            <Timer className="w-4 h-4" />结束考试交卷
+          <Button variant="destructive" disabled={selected.size === 0 || acting} onClick={()=>setEnding(true)} className="cursor-pointer">
+            <Timer className="w-4 h-4" /><UiLabel>结束考试交卷</UiLabel>
           </Button>
           <div className="flex items-center gap-1">
-            <Input type="number" min={1} value={extendVal} onChange={(e) => setExtendVal(e.target.value)} className="w-20 h-8 text-center" />
-            <Button variant="outline" size="sm" disabled={selected.size === 0 || acting} onClick={() => doAction('extend', Number(extendVal))} className="cursor-pointer">延长分钟</Button>
+            <Input type="number" min={1} value={extendVal} onChange={(e) => setExtendVal(e.target.value)} aria-label={uiText("延长分钟数")} className="w-20 text-center" />
+            <Button variant="outline" disabled={selected.size === 0 || acting} onClick={() => doAction('extend', Number(extendVal))} className="cursor-pointer"><UiLabel>延长分钟</UiLabel></Button>
           </div>
-          <Button variant="secondary" size="sm" disabled={selected.size === 0 || acting} onClick={() => doAction('remind')} className="cursor-pointer">
-            <BellRing className="w-4 h-4" />提醒该生
+          <Button variant="secondary" disabled={selected.size === 0 || acting} onClick={() => doAction('remind')} className="cursor-pointer">
+            <BellRing className="w-4 h-4" /><UiLabel>站内提醒</UiLabel>
           </Button>
-        </div>
-      </Card>
-
-      {/* 学生卡片网格 */}
-      {loading && rows.length === 0 ? (
-        <div className="animate-pulse h-64 bg-slate-100 rounded-2xl" />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {rows.map((row) => {
-            const risk = riskOf(row);
-            const abnormal = isAbnormal(row);
-            const st = STATE_META[row.state] || STATE_META.pending;
-            const seen = row.events.some((e) => e.severity === 'critical') || row.recent_event?.severity === 'critical';
-            return (
-              <div key={row.student.id} className="relative">
-                {hovered === row.student.id && row.events.length > 0 && (
-                  <div className="absolute -top-1 left-1 right-1 z-20 p-3 bg-white border border-slate-200 rounded-xl shadow-xl">
-                    <p className="text-xs font-semibold text-slate-600 mb-2">最近事件时间线</p>
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                      {row.events.slice().reverse().map((ev) => (
-                        <div key={ev.id} className="flex items-center gap-2 text-xs">
-                          <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', ev.severity === 'critical' ? 'bg-red-500' : ev.severity === 'red' ? 'bg-orange-400' : 'bg-slate-300')} />
-                          <span className={cn('shrink-0', ev.severity === 'critical' && 'text-red-600 font-semibold')}>{EVENT_LABELS[ev.type] || ev.type}</span>
-                          <span className="text-slate-400 ml-auto">{formatRelative(ev.created_at)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <Card
-                  onMouseEnter={() => setHovered(row.student.id)}
-                  onMouseLeave={() => setHovered(null)}
-                  className={cn(
-                    'border-slate-200/60 shadow-sm hover:shadow-lg hover:-translate-y-0.5 transition-all cursor-default',
-                    abnormal && 'ring-2 ring-rose-400 border-rose-300'
-                  )}
-                >
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-start gap-3">
-                      <Checkbox
-                        checked={selected.has(row.student.id)}
-                        onCheckedChange={(v: boolean) => toggleOne(row.student.id, !!v)}
-                        className="mt-1 cursor-pointer"
-                      />
-                      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 to-teal-500 text-white text-base font-bold flex items-center justify-center shrink-0">
-                        {row.student.real_name[0] || '?'}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium truncate">{row.student.real_name}</p>
-                        <p className="text-xs text-slate-400 truncate">{row.student.class_name || row.student.username}</p>
-                      </div>
-                      <Badge className={st.cls}>{st.label}</Badge>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className={risk >= 60 ? 'text-rose-600 font-semibold' : 'text-slate-400'}>风险分</span>
-                        <span className={risk >= 60 ? 'text-rose-600 font-semibold' : 'text-slate-500'}>{Math.round(risk)}</span>
-                      </div>
-                      <Progress value={risk} className={cn('h-1.5', risk >= 60 ? '[&>div]:bg-rose-500' : risk >= 40 ? '[&>div]:bg-amber-400' : '[&>div]:bg-teal-500')} />
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap text-xs">
-                      {row.attempt && (
-                        <>
-                          <Badge className="bg-slate-100 text-slate-600">切屏 {row.attempt.switch_count ?? 0}</Badge>
-                          <Badge className="bg-slate-100 text-slate-600">退全屏 {row.attempt.fullscreen_exit_count ?? 0}</Badge>
-                          {row.attempt.face_verified && <Badge className="bg-emerald-50 text-emerald-600">已人脸核验</Badge>}
-                        </>
-                      )}
-                      {row.recent_event && (
-                        <Badge className={cn('border', seen ? 'bg-red-50 text-red-600 border-red-200' : row.recent_event.severity === 'red' ? 'bg-orange-50 text-orange-600 border-orange-200' : 'bg-amber-50 text-amber-600 border-amber-200')}>
-                          {EVENT_LABELS[row.recent_event.type] || row.recent_event.type}
-                        </Badge>
-                      )}
-                    </div>
-
-                    {row.attempt?.deadline && (
-                      <p className="text-xs text-slate-400">截止 {formatDateTime(row.attempt.deadline)}</p>
-                    )}
-                    {row.attempt?.submitted_at && (
-                      <p className="text-xs text-slate-400">交卷 {formatDateTime(row.attempt.submitted_at)}</p>
-                    )}
-                  </div>
-                </Card>
-              </div>
-            );
-          })}
-          {rows.length === 0 && (
-            <div className="col-span-full text-center text-slate-400 py-16">暂无报考学生</div>
-          )}
-        </div>
-      )}
-    </div>
+      </Toolbar>
+      {failure?<AsyncState state="error" error={failure} onRetry={load}/>:loading?<AsyncState state="loading"/>:
+        !visible.length?<AsyncState state="empty" emptyTitle="暂无匹配考生"/>:
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <Table stackOnMobile>
+            <TableHeader><TableRow>
+              {['考生 / 班级','状态','个人截止','风险分','切屏 / 退全屏','最近事件'].map(label=><TableHead key={label}><UiLabel>{label}</UiLabel></TableHead>)}
+            </TableRow></TableHeader>
+            <TableBody>{visible.map(r=><TableRow key={r.student.id} className="max-md:grid-cols-2">
+              <TableCell><label className="flex items-center gap-3">
+                <Checkbox aria-label={uiText('选择'+r.student.real_name)} checked={selected.has(r.student.id)} disabled={r.state!=='active'||acting}
+                  onCheckedChange={v=>toggleOne(r.student.id,!!v)}/>
+                <span>{r.student.real_name}<span className="block text-xs text-muted-foreground">{r.student.class_name}</span></span>
+              </label></TableCell>
+              <TableCell className="max-md:text-right">{STATE_META[r.state]?.label??r.state}
+                {r.attempt?.face_strategy === 'skipped' ?
+                  <span className="block text-xs font-medium text-amber-700"><UiLabel>已跳过摄像头</UiLabel></span> :
+                  r.attempt && (exam?.config?.require_face ?? !exam?.config) &&
+                  <span className="block text-xs text-muted-foreground"><UiLabel>{r.attempt.face_verified?'浏览器报告单人入镜，未核实身份':'待完成单人检测'}</UiLabel></span>}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">{r.attempt?formatDateTime(r.attempt.deadline):'—'}
+                {r.last_heartbeat_at && <p className="text-xs text-muted-foreground">
+                  <UiLabel>最后心跳</UiLabel> {new Date(r.last_heartbeat_at).toLocaleTimeString('zh-CN',{hour12:false})}
+                </p>}
+                {r.heartbeat_gap_seconds != null && <p className="text-xs font-medium text-amber-700">
+                  <UiLabel>心跳中断</UiLabel> {r.heartbeat_gap_seconds} <UiLabel>秒</UiLabel>
+                </p>}
+                {r.reentry_count>0 && <p className="text-xs text-muted-foreground"><UiLabel>重新入场</UiLabel> × {r.reentry_count}</p>}
+                {r.attempt?.submitted_at&&<p className="text-xs text-muted-foreground"><UiLabel>交卷</UiLabel> {formatDateTime(r.attempt.submitted_at)}</p>}
+              </TableCell>
+              <TableCell className="max-md:text-right"><span className="md:hidden"><UiLabel>风险分</UiLabel> </span>{r.attempt?riskOf(r):'—'}</TableCell>
+              <TableCell><span className="md:hidden"><UiLabel>切屏 / 退全屏</UiLabel> </span>{r.attempt?(r.attempt.switch_count??0)+' / '+(r.attempt.fullscreen_exit_count??0):'—'}</TableCell>
+              <TableCell>
+                {exam?.config?.capture_enabled && r.attempt &&
+                  <CaptureHistory examId={exam.id} attemptId={r.attempt.id} name={r.student.real_name}/>}
+                {!r.events.length?'—':<details>
+                <summary className="cursor-pointer text-primary">{r.events.length} <UiLabel>条记录</UiLabel></summary>
+                {r.events.slice().reverse().map(ev=><p className="py-1 text-xs" key={ev.id}>
+                  <UiLabel>{EVENT_LABELS[ev.type]??ev.type}</UiLabel> · <UiLabel>{formatRelative(ev.created_at)}</UiLabel>
+                  {typeof ev.detail?.gap_seconds==='number' && <> · <UiLabel>心跳间隔</UiLabel> {ev.detail.gap_seconds} <UiLabel>秒</UiLabel></>}
+                </p>)}
+              </details>}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table>
+        </div>}
+      <Dialog open={ending} onOpenChange={setEnding}>
+        <DialogContent><DialogTitle><UiLabel>结束所选考生的考试</UiLabel></DialogTitle>
+          <p className="text-sm"><UiLabel>将按最后保存的作答提交</UiLabel> {selected.size} <UiLabel>份答卷，考生无法继续修改。</UiLabel></p>
+          <DialogFooter>
+            <Button variant="outline" onClick={()=>setEnding(false)}><UiLabel>取消</UiLabel></Button>
+            <Button variant="destructive" disabled={acting} onClick={()=>void doAction('terminate')}><UiLabel>确认结束</UiLabel></Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </PageFrame>
   );
 }

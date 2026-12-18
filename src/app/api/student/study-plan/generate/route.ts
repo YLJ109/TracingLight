@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, saveDb } from "@/storage/database/db";
 import { requireAuth } from "@/lib/server-auth";
 import { createAIClient, aiErrorResponse, invokeStructured } from "@/lib/ai/client";
-import { studentSchedule, knowledgeMasteryLog, knowledgePoint, examSchedule, user, studyPlan } from "@/storage/database/shared/schema";
-import { eq, and, gte, desc, asc } from "drizzle-orm";
+import { studentSchedule, knowledgeMasteryLog, knowledgePoint, examSchedule, studyPlan } from "@/storage/database/shared/schema";
+import { studentCourseIds } from '@/lib/course-access';
+import { eq, and, gte, desc, asc, inArray } from "drizzle-orm";
 import { isWeakMastery } from "@/lib/domain";
 
 interface StudyPlanItem {
@@ -59,8 +60,8 @@ export async function POST(request: NextRequest) {
     const db = getDb();
     // 数据归属强制绑定当前登录用户，杜绝越权（IDOR）
     const sid = authUser.userId;
-    // 考试按学生所属班级过滤（绕过前端可选传入的 course_id，杜绝硬编码 1 —— PG 种子课程 id 从 31 起）
-    const cid = authUser.classId ?? 0;
+    const enrolled = () => studentCourseIds(sid).all().map(row=>row.id).sort((a,b)=>a-b);
+    const courses = enrolled();
 
     // 1. 获取学生课表
     const schedules = db.select()
@@ -69,52 +70,35 @@ export async function POST(request: NextRequest) {
       .all();
 
     // 2. 获取薄弱知识点
+    // 每个在读知识点只取最新状态，避免把已掌握的旧记录当作薄弱项。
     const masteryLogs = db.select({
-      knowledge_point_id: knowledgeMasteryLog.knowledge_point_id,
-      mastery_rate: knowledgeMasteryLog.mastery_rate,
-    })
-      .from(knowledgeMasteryLog)
-      .where(eq(knowledgeMasteryLog.student_id, sid))
-      .orderBy(desc(knowledgeMasteryLog.recorded_at))
-      .all();
-
+      id: knowledgePoint.id,
+      name: knowledgePoint.name,
+      rate: knowledgeMasteryLog.mastery_rate,
+    }).from(knowledgeMasteryLog)
+      .innerJoin(knowledgePoint,eq(knowledgePoint.id,knowledgeMasteryLog.knowledge_point_id))
+      .where(and(eq(knowledgeMasteryLog.student_id,sid),inArray(knowledgePoint.course_id,courses)))
+      .orderBy(desc(knowledgeMasteryLog.recorded_at),desc(knowledgeMasteryLog.id)).all();
+    const seen = new Set<number>();
     const weakKps: string[] = [];
-    if (masteryLogs.length > 0) {
-      const seen = new Set<number>();
-      for (const m of masteryLogs) {
-        if (!seen.has(m.knowledge_point_id) && isWeakMastery(m.mastery_rate)) {
-          seen.add(m.knowledge_point_id);
-          // Look up knowledge point name
-          const kpRow = db.select({ name: knowledgePoint.name })
-            .from(knowledgePoint)
-            .where(eq(knowledgePoint.id, m.knowledge_point_id))
-            .limit(1)
-            .all();
-          weakKps.push(kpRow[0]?.name || `知识点${m.knowledge_point_id}`);
-        }
-      }
+    for (const m of masteryLogs) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      if (isWeakMastery(m.rate)) weakKps.push(m.name);
+      if (weakKps.length===10) break;
     }
 
-    // 3. 获取考试安排
     const today = new Date().toISOString().split("T")[0];
     const exams = db.select()
       .from(examSchedule)
       .where(and(
-        eq(examSchedule.class_id, cid),
+        eq(examSchedule.class_id, authUser.classId ?? 0),
+        inArray(examSchedule.course_id, courses),
         gte(examSchedule.exam_date, today)
       ))
       .orderBy(asc(examSchedule.exam_date))
       .all();
 
-    // 4. 获取学生信息
-    const studentRows = db.select({ real_name: user.real_name })
-      .from(user)
-      .where(eq(user.id, sid))
-      .limit(1)
-      .all();
-    const student = studentRows[0] || null;
-
-    // 5. 调用AI生成学习计划
     const busySlots = schedules?.map((s) => ({
       day: s.day_of_week,
       time: `${s.start_time}-${s.end_time}`,
@@ -128,16 +112,16 @@ export async function POST(request: NextRequest) {
       time: e.start_time || "待定",
     })) || [];
 
-    const userPrompt = `请为${student?.real_name || "学生"}生成一周个性化学习计划：
+    const userPrompt = `请为学生生成一周个性化学习计划：
 
 【已占用时间段（不可安排学习）】
-${JSON.stringify(busySlots, null, 2)}
+${JSON.stringify(busySlots)}
 
 【薄弱知识点（需重点复习）】
 ${weakKps.join("、") || "暂无数据"}
 
 【近期考试安排】
-${JSON.stringify(examInfo, null, 2)}
+${JSON.stringify(examInfo)}
 
 【要求】
 - 从明天（${new Date(Date.now() + 86400000).toISOString().split("T")[0]}）开始排7天
@@ -149,8 +133,12 @@ ${JSON.stringify(examInfo, null, 2)}
 
 请严格按照JSON格式输出学习计划。`;
 
-    const client = await createAIClient();
+    const client = await createAIClient(undefined,{feature:'plan',actor:authUser});
     const plan = await invokeStructured<StudyPlanResult>(client, PLAN_SYSTEM_PROMPT, userPrompt, 0.5);
+
+    if (courses.join(',') !== enrolled().join(',')) {
+      return NextResponse.json({error:'选课名单已变更，请重新生成学习计划'},{status:409});
+    }
 
     // 修正日期：AI 返回的日期不可靠，强制映射为「明天开始的连续 N 天」
     const uniqueDates = [...new Set((plan.weeklyPlan || []).map((item) => item.date))];
@@ -164,7 +152,7 @@ ${JSON.stringify(examInfo, null, 2)}
     if (plan.weeklyPlan?.length > 0) {
       const planItems = plan.weeklyPlan.map((item) => ({
         student_id: sid,
-        course_id: cid,
+        course_id: null,
         plan_name: `${item.subject} - ${item.content?.slice(0, 30) || item.timeSlot}`,
         plan_date: dateMap.get(item.date) || item.date,
         time_slot: item.timeSlot,

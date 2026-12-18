@@ -3,7 +3,7 @@ import { requireAuth } from '@/lib/server-auth';
 import { extractTextFromImage, isAIConfigError } from '@/lib/ai/client';
 
 /**
- * 多模态出题：图片 → 文字提取（视觉模型 glm-4v-flash）
+ * 多模态出题：图片 → 文字提取
  * POST { image: base64DataUrl }
  */
 export async function POST(request: NextRequest) {
@@ -23,13 +23,14 @@ export async function POST(request: NextRequest) {
     const text = await extractTextFromImage(
       image,
       '请仔细识别这张图片中的所有题目文字、代码、图表与公式，完整转写为纯文本。保留题号与选项结构（A/B/C/D），不要添加解释，直接输出识别内容。',
+      undefined, {feature:'image',actor:authUser},
     );
 
     return NextResponse.json({ success: true, data: { text } });
   } catch (e) {
     if (isAIConfigError(e)) {
       return NextResponse.json(
-        { code: 'AI_NOT_CONFIGURED', error: 'AI 服务未配置：请管理员前往「管理端 → 系统设置 → AI 服务配置」填写 API 地址与 Key' },
+        { code: 'AI_NOT_CONFIGURED', error: 'AI 服务未配置，请联系管理员检查模型密钥' },
         { status: 503 }
       );
     }

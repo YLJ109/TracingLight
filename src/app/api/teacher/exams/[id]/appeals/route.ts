@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/storage/database/db';
+import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, inArray, and } from 'drizzle-orm';
 import { exam, examAppeal, examGrading, question, user, errorBook } from '@/storage/database/shared/schema';
@@ -50,16 +50,21 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const appeal = (await db.select().from(examAppeal).where(eq(examAppeal.id, body.appeal_id)).execute())[0];
   if (!appeal || appeal.exam_id !== examId) return NextResponse.json({ error: '申诉不存在' }, { status: 404 });
 
+  if (appeal.status!=='pending') return NextResponse.json({error:'申诉已处理，请刷新'},{status:409});
+  if (!['resolved','rejected'].includes(body.status)) return NextResponse.json({error:'处理方式无效'},{status:400});
   const status = body.status === 'resolved' ? 'resolved' : 'rejected';
   const now = new Date().toISOString();
 
   // 通过且给了新分 → 更新判分，并统一联动掌握度与错题本
   if (status === 'resolved' && body.override_score != null && appeal.grading_id) {
     const g = (await db.select().from(examGrading).where(eq(examGrading.id, appeal.grading_id)).execute())[0];
+    if (!g || g.exam_id!==examId || g.student_id!==appeal.student_id || g.question_id!==appeal.question_id)
+      return NextResponse.json({error:'申诉与批改记录不匹配'},{status:409});
     if (g) {
       const full = g.full_score || 0;
       // 分值范围钳制，避免超满分/负分造成总分与掌握度越界
-      const newScore = Math.max(0, Math.min(Number(body.override_score) || 0, full));
+      const newScore=body.override_score;
+      if (!Number.isFinite(newScore)||newScore<0||newScore>full) return NextResponse.json({error:'请核对分数范围'},{status:400});
       await db.update(examGrading).set({
         total_score: newScore, teacher_override_score: newScore, status: 'completed', completed_at: now,
       }).where(eq(examGrading.id, appeal.grading_id)).execute();
@@ -71,7 +76,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       // 错题本联动：判对 → 标记已掌握并移除复习排期；判错 → 重置 pending 排期
       // 仅 reconcile 已存在的错题行（该题原始判错时已由提交落库进入错题本），不做部分字段的新增插入
       const eb = (await db.select().from(errorBook)
-        .where(and(eq(errorBook.student_id, appeal.student_id), eq(errorBook.question_id, g.question_id))).execute())[0];
+        .where(and(eq(errorBook.exam_id,examId),eq(errorBook.student_id, appeal.student_id), eq(errorBook.question_id, g.question_id))).execute())[0];
       if (eb) {
         const next = !isCorrect
           ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
@@ -82,5 +87,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
 
   await db.update(examAppeal).set({ status, teacher_comment: body.teacher_comment || appeal.teacher_comment, handled_at: now }).where(eq(examAppeal.id, appeal.id)).execute();
+  saveDb();
   return NextResponse.json({ ok: true });
 }

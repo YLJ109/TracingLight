@@ -1,86 +1,98 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Card, CardContent } from '@/components/ui/card';
-import { apiFetch } from '@/lib/api-fetch';
-import { Building2 } from 'lucide-react';
+import { Label as UiLabel, useUiText } from '@/i18n/locale';
+import { useWorkspaceData } from '@/hooks/use-workspace-data';
+import { ConfirmAction } from '@/features/admin/confirm-action';
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { AsyncState } from '@/components/ui/async-state';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { PageFrame, ChoiceField } from '@/components/ui/workspace';
+import { Pencil, Trash2, Plus } from 'lucide-react';
+import { FeatureIcon } from '@/components/ui/feature-icon';
 
-interface Org {
-  schools: Array<{ id: number; name: string }>;
-  colleges: Array<{ id: number; school_id: number; name: string }>;
-  majors: Array<{ id: number; college_id: number; name: string }>;
-  classes: Array<{ id: number; major_id: number; name: string }>;
-}
+const kinds=['schools','colleges','majors','classes'] as const;
+const labels=['学校','学院','专业','班级'];
+const icons=['org','book','course','people'] as const;
+interface Item {id:number;name:string;school_id?:number;college_id?:number;major_id?:number}
+type Tree=Record<typeof kinds[number],Item[]>;
+const parentOf=(item:Item)=>item.school_id??item.college_id??item.major_id;
 
-export default function AdminOrganization() {
-  const [org, setOrg] = useState<Org | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    apiFetch('/api/admin/overview')
-      .then((r) => r.json())
-      .then((d) => { if (d.success) setOrg(d.data.organization || null); })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, []);
-
-  return (
-    <div className="space-y-4">
-      {/* 页头 */}
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center text-white shrink-0">
-          <Building2 className="w-5 h-5" />
+export default function Organization() {
+  const uiText=useUiText();
+  const {data,error,busy,refresh,submit}=useWorkspaceData<{data:{organization:Tree}}>('/api/admin/overview?view=organization');
+  const [path,setPath]=useState<number[]>([]);
+  const [remove,setRemove]=useState<{level:number;item:Item}>();
+  const [editor,setEditor]=useState<{level:number;item?:Item;parent?:number}>();
+  if (error) return <AsyncState state="error" error={uiText(error)} onRetry={refresh}/>;
+  if (!data) return <AsyncState state="loading"/>;
+  const tree=data.data.organization;
+  const selected:number[]=[];
+  const columns=kinds.map((kind,i)=>{
+    const rows=tree[kind].filter(row=>!i || parentOf(row)===selected[i-1]);
+    selected.push(rows.find(r=>r.id===path[i])?.id??rows[0]?.id??0);
+    return rows;
+  });
+  function follow(level:number,id:number,parent?:number) {
+    const next=[id];
+    for (let i=level-1;i>=0 && parent;i--) {
+      next.unshift(parent);
+      const ancestor=tree[kinds[i]].find(row=>row.id===parent);
+      parent=ancestor && parentOf(ancestor);
+    }
+    setPath(next);
+  }
+  return <PageFrame>
+    <nav aria-label={uiText("已选组织")} className="flex flex-wrap items-center gap-2 break-all text-sm text-muted-foreground">
+      {columns.map((rows,i)=>selected[i]?<span key={i}>{i>0 && <span className="mr-2">/</span>}
+        {rows.find(row=>row.id===selected[i])?.name}</span>:null)}
+    </nav>
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {columns.map((rows,i)=><section key={kinds[i]} className="min-w-0 rounded-xl border bg-card">
+        <header className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl border-b bg-primary/[0.035] p-3">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <FeatureIcon name={icons[i]} className="size-6"/><UiLabel>{labels[i]}</UiLabel>
+            <span className="text-sm font-normal tabular-nums text-muted-foreground">{rows.length}</span>
+          </h2>
+          <Button size="sm" aria-label={uiText('新增'+labels[i])} variant="outline" disabled={busy||!!i&&!selected[i-1]}
+            onClick={()=>setEditor({level:i,parent:selected[i-1]})}><Plus/><UiLabel>新增</UiLabel></Button>
+        </header>
+        <div className="max-h-[48vh] space-y-1 overflow-auto p-2 xl:max-h-[65vh]">
+          {!rows.length && <p className="p-4 text-sm text-muted-foreground"><UiLabel>暂无</UiLabel><UiLabel>{labels[i]}</UiLabel></p>}
+          {rows.map(row=><div key={row.id} className={'flex items-center rounded-lg px-2 '+(row.id===selected[i]?'bg-accent font-medium text-accent-foreground':'hover:bg-muted')}>
+            <button className="min-w-0 flex-1 break-all py-3 text-left text-sm" aria-pressed={row.id===selected[i]}
+              onClick={()=>setPath([...selected.slice(0,i),row.id])}>{row.name}</button>
+            {row.id===selected[i] && <>
+              <Button variant="ghost" size="icon" aria-label={uiText('编辑'+row.name)} onClick={()=>setEditor({level:i,item:row,parent:parentOf(row)})}><Pencil/></Button>
+              <Button variant="ghost" size="icon" aria-label={uiText('删除'+row.name)} disabled={busy} onClick={()=>setRemove({level:i,item:row})}><Trash2/></Button>
+            </>}
+          </div>)}
         </div>
-        <div>
-          <h1 className="text-lg font-bold">组织架构</h1>
-          <p className="text-xs text-muted-foreground">学校 · 学院 · 专业 · 班级</p>
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="h-40 rounded-2xl bg-muted skeleton-shimmer" />
-      ) : org && org.schools.length > 0 ? (
-        <div className="space-y-3">
-          {org.schools.map((s) => (
-            <Card key={s.id} className="rounded-2xl border-0 shadow-sm py-0">
-              <CardContent className="p-4">
-                <p className="font-semibold text-foreground flex items-center gap-2"><Building2 className="w-4 h-4 text-violet-600" />{s.name}</p>
-                <div className="mt-3 space-y-2 pl-4 border-l-2 border-violet-200">
-                  {org.colleges.filter((c) => c.school_id === s.id).map((c) => (
-                    <div key={c.id}>
-                      <p className="text-sm font-medium text-violet-700">{c.name}</p>
-                      <div className="mt-1 space-y-1 pl-4 border-l border-violet-100">
-                        {org.majors.filter((m) => m.college_id === c.id).map((m) => (
-                          <div key={m.id}>
-                            <p className="text-sm text-muted-foreground">{m.name}</p>
-                            <div className="flex flex-wrap gap-2 pl-4 mt-1">
-                              {org.classes.filter((cl) => cl.major_id === m.id).map((cl) => (
-                                <span key={cl.id} className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-600 text-xs">{cl.name}</span>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      ) : (
-        <Card className="rounded-2xl border-0 shadow-sm">
-          <CardContent className="p-10 text-center">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-violet-50 flex items-center justify-center mb-3">
-              <Building2 className="w-6 h-6 text-violet-400" />
-            </div>
-            <p className="text-sm font-medium text-foreground">暂无组织架构数据</p>
-            <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-              组织架构（学校/学院/专业/班级）由系统初始化或平台运营方录入后自动展示。可先在上方创建班级并关联专业，数据接入后本页即会显示完整层级。
-            </p>
-          </CardContent>
-        </Card>
-      )}
+      </section>)}
     </div>
-  );
+    {remove && <ConfirmAction title={uiText('删除'+labels[remove.level])} action="确认删除" destructive busy={busy}
+      onClose={()=>setRemove(undefined)} onConfirm={()=>void submit({
+        action:'delete',kind:kinds[remove.level],id:remove.item.id,name:remove.item.name,
+      },'已删除',()=>setRemove(undefined))}>
+      <UiLabel>确认删除「</UiLabel>{remove.item.name}<UiLabel>」？有关联数据的组织无法删除。</UiLabel>
+    </ConfirmAction>}
+    <Dialog open={!!editor} onOpenChange={open=>{if(!open&&!busy)setEditor(undefined);}}>
+      {editor && <DialogContent>
+        <DialogTitle><UiLabel>{editor.item?'编辑':'新增'}</UiLabel><UiLabel>{labels[editor.level]}</UiLabel></DialogTitle>
+        <form className="space-y-3" onSubmit={e=>{
+          e.preventDefault();
+          void submit({action:'save',kind:kinds[editor.level],id:editor.item?.id,
+            parent:editor.parent,name:new FormData(e.currentTarget).get('name')},'组织已保存',()=>setEditor(undefined))
+              .then(id=>{if (id) follow(editor.level,id,editor.parent);});
+        }}>
+          {editor.level>0 && <ChoiceField label={uiText("上级组织")} className="w-full" value={String(editor.parent)}
+            options={tree[kinds[editor.level-1]].map(row=>({value:String(row.id),label:row.name+' · '+row.id}))}
+            onChange={value=>setEditor({...editor,parent:Number(value)})}/>}
+          <label className="block space-y-2 text-sm"><UiLabel>名称</UiLabel><Input required maxLength={80} name="name" aria-label={uiText("名称")} placeholder={uiText("名称")} defaultValue={editor.item?.name}/></label>
+          <Button type="submit" disabled={busy}><UiLabel>保存</UiLabel></Button>
+        </form>
+      </DialogContent>}
+    </Dialog>
+  </PageFrame>;
 }

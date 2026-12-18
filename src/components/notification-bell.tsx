@@ -1,171 +1,94 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
-import { Bell, X, CheckCheck, Megaphone, Pin } from 'lucide-react';
-import { useNotifications } from '@/lib/notification-store';
-import { useRouter } from 'next/navigation';
+import { formatLocaleDate } from '@/lib/date';
+
+import { Label as UiLabel, useUiText, useLocale } from '@/i18n/locale';
+import { useState } from 'react';
 import Link from 'next/link';
-import { apiFetch } from '@/lib/api-fetch';
+import { Bell, CheckCheck, Pin } from 'lucide-react';
+import { useAnnouncements, useNotifications } from '@/lib/notification-store';
+import { HeaderPanel } from '@/components/layout/header-panel';
+import { NotificationList } from '@/components/notification-list';
+import { AsyncState } from '@/components/ui/async-state';
+import { Button } from '@/components/ui/button';
+import { Pager } from '@/components/ui/workspace';
 
-interface Announcement {
-  id: number;
-  title: string;
-  content: string;
-  teacher_name: string;
-  is_pinned: number | boolean | null;
-  created_at: string;
-}
-
-export function NotificationBell({ role }: { role?: 'student' | 'teacher' | 'admin' }) {
-  const { notifications, unreadCount, markAllRead, markRead } = useNotifications();
+export function NotificationBell({ role }: { role: 'student' | 'teacher' | 'admin' | 'assistant' }) {
+  const uiText=useUiText();
+  const student = role === 'student';
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'notify' | 'announce'>('notify');
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [annLoaded, setAnnLoaded] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const router = useRouter();
-  const isStudent = role === 'student';
+  const [announcements, setAnnouncements] = useState(false);
+  const [page, setPage] = useState(1);
+  const { result, error, refresh, busy, markAllRead, openNotice } = useNotifications(page);
+  const unread = result?.unread ?? 0;
+  const close = () => setOpen(false);
 
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-
-  // 打开时按需拉取公告（仅学生端）
-  useEffect(() => {
-    if (!open || !isStudent || tab !== 'announce' || annLoaded) return;
-    apiFetch('/api/student/announcements')
-      .then((r) => r.json())
-      .then((json) => { if (json.success) setAnnouncements(json.data || []); })
-      .catch(() => {})
-      .finally(() => setAnnLoaded(true));
-  }, [open, tab, isStudent, annLoaded]);
-
-  const handleClick = (n: typeof notifications[0]) => {
-    markRead(n.id);
-    if (n.link) router.push(n.link);
-    setOpen(false);
-  };
-
-  const fmtTime = (s?: string) => {
-    if (!s) return '';
-    const d = new Date(s.length <= 10 ? s + 'T00:00:00' : s);
-    if (isNaN(d.getTime())) return s.slice(0, 16);
-    return d.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  };
+  function changeOpen(next: boolean) {
+    if (next) {
+      setAnnouncements(false);
+      setPage(1);
+      if (page === 1) void refresh();
+    }
+    setOpen(next);
+  }
 
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="relative w-9 h-9 rounded-lg hover:bg-slate-100 flex items-center justify-center transition-colors"
-        aria-label="消息中心"
-      >
-        <Bell className="w-[18px] h-[18px] text-slate-500" />
-        {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 w-[18px] h-[18px] rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center animate-fade-in-up">
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </span>
-        )}
-      </button>
-
-      {open && (
-        <div className="absolute right-0 top-12 w-[22rem] max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-slate-200 z-50 overflow-hidden animate-fade-in-up">
-          {/* 标题 + Tab */}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-            <h3 className="text-sm font-semibold text-slate-700">消息中心</h3>
-            {tab === 'notify' && unreadCount > 0 && (
-              <button onClick={markAllRead} className="text-xs text-slate-500 hover:text-slate-700 flex items-center gap-1">
-                <CheckCheck className="w-3 h-3" /> 全部已读
-              </button>
-            )}
-          </div>
-
-          {(isStudent) && (
-            <div className="flex gap-1 px-3 pt-2">
-              <button
-                onClick={() => setTab('notify')}
-                className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                  tab === 'notify' ? 'bg-violet-50 text-violet-700' : 'text-slate-500 hover:bg-slate-50'
-                }`}
-              >
-                通知{unreadCount > 0 ? ` · ${unreadCount}` : ''}
-              </button>
-              <button
-                onClick={() => setTab('announce')}
-                className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                  tab === 'announce' ? 'bg-violet-50 text-violet-700' : 'text-slate-500 hover:bg-slate-50'
-                }`}
-              >
-                公告
-              </button>
-            </div>
-          )}
-
-          <div className="max-h-[340px] overflow-y-auto">
-            {tab === 'notify' ? (
-              notifications.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-400">
-                  <Bell className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                  暂无通知
-                </div>
-              ) : (
-                notifications.slice(0, 20).map((n) => (
-                  <button
-                    key={n.id}
-                    onClick={() => handleClick(n)}
-                    className={`w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 ${!n.read ? 'bg-blue-50/50' : ''}`}
-                  >
-                    <div className="flex items-start gap-2.5">
-                      {!n.read && <span className="w-2 h-2 rounded-full bg-blue-500 mt-1.5 shrink-0" />}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[13px] font-medium text-slate-700 truncate">{n.title}</p>
-                        <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{n.message}</p>
-                        <p className="text-[10px] text-slate-400 mt-1">{fmtTime(n.time)}</p>
-                      </div>
-                    </div>
-                  </button>
-                ))
-              )
-            ) : (
-              announcements.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-400">
-                  <Megaphone className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                  暂无公告
-                </div>
-              ) : (
-                announcements.slice(0, 20).map((a) => (
-                  <div key={a.id} className="px-4 py-3 border-b border-slate-50 last:border-0 hover:bg-slate-50 transition-colors">
-                    <div className="flex items-center gap-1.5">
-                      {Boolean(a.is_pinned) && <Pin className="w-3 h-3 text-amber-500 shrink-0" />}
-                      <p className="flex-1 text-[13px] font-medium text-slate-700 truncate">{a.title}</p>
-                      <span className="text-[10px] text-slate-400 shrink-0">{a.teacher_name}</span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{a.content}</p>
-                    <p className="text-[10px] text-slate-400 mt-1">{fmtTime(a.created_at)}</p>
-                  </div>
-                ))
-              )
-            )}
-          </div>
-
-          {/* 底部：查看全部 */}
-          {isStudent && (
-            <div className="flex border-t border-slate-100">
-              <Link
-                href={tab === 'notify' ? '/student/notifications' : '/student/announcements'}
-                onClick={() => setOpen(false)}
-                className="flex-1 py-2.5 text-center text-xs font-medium text-violet-600 hover:bg-violet-50 transition-colors"
-              >
-                查看全部{tab === 'notify' ? '通知' : '公告'}
-              </Link>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+    <HeaderPanel title={uiText("消息中心")} open={open} onOpenChange={changeOpen}
+      trigger={<>
+        <Bell />
+        {unread > 0 && <span className="absolute right-0 top-0 min-w-4 rounded-full bg-destructive px-1 text-[11px] font-semibold leading-4 text-white">
+          {unread > 99 ? '99+' : unread}
+        </span>}
+      </>}
+      action={!announcements && unread > 0 &&
+        <Button variant="ghost" disabled={busy} onClick={markAllRead} className="text-primary">
+          <CheckCheck /><UiLabel>全部已读</UiLabel>
+        </Button>}>
+      {student && <div className="flex shrink-0 gap-1 border-b px-3 py-1.5">
+        <Button variant={announcements ? 'ghost' : 'secondary'} aria-pressed={!announcements}
+          className="flex-1" onClick={() => setAnnouncements(false)}><UiLabel>通知</UiLabel>{unread > 0 && ' · ' + unread}</Button>
+        <Button variant={announcements ? 'secondary' : 'ghost'} aria-pressed={announcements}
+          className="flex-1" onClick={() => setAnnouncements(true)}><UiLabel>公告</UiLabel></Button>
+      </div>}
+      <div key={announcements ? 'announcements' : page}
+        className="min-h-0 max-h-[26rem] overflow-y-auto overscroll-contain">
+        {announcements ? <AnnouncementPreview onClose={close} />
+          : error ? <AsyncState minHeight="min-h-48" state="error" error={uiText("通知加载失败")} onRetry={refresh} />
+          : !result ? <AsyncState minHeight="min-h-36" state="loading" />
+          : <NotificationList items={result.data} busy={busy} onOpen={async notice => {
+            if (await openNotice(notice)) close();
+          }} />}
+      </div>
+      {student ? <Link className="grid min-h-11 shrink-0 place-items-center border-t text-sm font-medium text-primary hover:bg-muted"
+        href={'/student/notifications' + (announcements ? '?tab=announcement' : '')} onClick={close}>
+        <UiLabel>查看全部</UiLabel><UiLabel>{announcements ? '公告' : '通知'}</UiLabel>
+      </Link> : result && result.total > 12 && <div className="shrink-0 border-t p-3">
+        <Pager total={result.total} size={12} page={result.page} onChange={setPage} />
+      </div>}
+    </HeaderPanel>
   );
+}
+
+function AnnouncementPreview({ onClose }: { onClose: () => void }) {
+  const { locale, ui: uiText } = useLocale();
+  const { result, error, refresh } = useAnnouncements();
+  if (error) return <AsyncState minHeight="min-h-48" state="error" error={uiText("公告加载失败")} onRetry={refresh} />;
+  if (!result) return <AsyncState minHeight="min-h-36" state="loading" />;
+  if (!result.data.length) return <AsyncState minHeight="min-h-36" state="empty" emptyTitle="暂无公告" />;
+  return <div className="divide-y">
+    {result.data.slice(0, 8).map(item => (
+      <Link key={item.id} href={'/student/notifications?tab=announcement&aid=' + item.id} onClick={onClose}
+        className="block space-y-1 px-4 py-3 text-sm hover:bg-muted focus-visible:outline-offset-[-2px]">
+        <div className="flex items-center gap-2 font-medium">
+          {!!item.is_pinned && <Pin className="size-4 shrink-0 text-primary" />}
+          <span className="truncate">{item.title}</span>
+        </div>
+        <p className="line-clamp-2 text-muted-foreground [overflow-wrap:anywhere]">{item.content}</p>
+        <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+          <span className="truncate">{item.teacher_name}</span>
+          <span className="shrink-0">{formatLocaleDate(item.created_at, locale)}</span>
+        </div>
+      </Link>
+    ))}
+  </div>;
 }

@@ -6,16 +6,21 @@
  * 2. 批改三表写（gradingTask + errorBook + knowledgeMasteryLog）在同一个事务内，杜绝不一致中间态；
  * 3. 关键写路径完成后即时落盘（T-2），把崩溃丢失窗口从 30 秒缩到接近零。
  */
+import { hasPendingRelease } from '@/lib/visible-errors';
+import { validateGradingResult } from "@/lib/ai/contracts";
 import { getDb, saveDb } from "@/storage/database/db";
-import { question, gradingTask, errorBook, knowledgeMasteryLog, assignment, notification } from "@/storage/database/shared/schema";
+import { question, answer, gradingTask, errorBook, assignment, notification } from "@/storage/database/shared/schema";
 import { gradeObjectiveQuestion, isObjectiveType } from "@/lib/objective-grading";
+import type { UsageContext } from '@/services/model-usage';
 import { createAIClient, HeaderUtils, invokeStructured } from "@/lib/ai/client";
 import { GRADING_SYSTEM_PROMPT, buildGradingPrompt } from "@/lib/ai/prompts/grading";
 import { eq, and } from "drizzle-orm";
 import { gradingConfig, assignment as assignmentTable } from "@/storage/database/shared/schema";
 import { htmlToPlainText } from "@/lib/rich-text";
-import { scoreToMastery } from "@/lib/mastery-sync";
+import { syncMasteryFromGrading } from "@/lib/mastery-sync";
 import { extractFilesText } from "@/lib/file-extract";
+import { gradingExecution } from '@/modules/jobs/execution';
+import { gradingVersion, currentGrades } from './grading-version';
 
 export interface GradingResult {
   total_score: number;
@@ -40,16 +45,9 @@ export interface GradingResult {
 
 type QuestionRow = typeof question.$inferSelect;
 
-const MEANINGLESS_ANSWERS = ['不知道', '不会', '不懂', '无', '...', '。', '-', '略'];
-
-/** 空答/无意义作答判定（客观题短作答如 "ABD"/"25%" 是合法答案，不做长度判定） */
-function isMeaninglessAnswer(studentAnswer: string, questionType: string): boolean {
-  const trimmed = (studentAnswer || '').trim();
-  if (!trimmed) return true;
-  if (MEANINGLESS_ANSWERS.includes(trimmed)) return true;
-  if (isObjectiveType(questionType)) return false;
-  // 仅主观题：极短作答视为无效，跳过 AI
-  return trimmed.length <= 3;
+/** A short answer may be correct (for example 0); only empty answers bypass grading. */
+function isMeaninglessAnswer(studentAnswer: string, _questionType: string): boolean {
+  return !(studentAnswer || '').trim();
 }
 
 function zeroResult(questionData: QuestionRow, hasAnswer: boolean, scoreOverride?: number): GradingResult {
@@ -160,8 +158,10 @@ async function gradeAttachmentQuestion(
   knowledgePointName: string,
   configRules?: GradingRules | null,
   forwardHeaders?: Headers,
+  usage?: UsageContext,
+  attachmentStudentId?: number,
 ): Promise<GradingResult> {
-  const client = await createAIClient(forwardHeaders ? HeaderUtils.extractForwardHeaders(forwardHeaders) : undefined);
+  const client = await createAIClient(forwardHeaders ? HeaderUtils.extractForwardHeaders(forwardHeaders) : undefined, usage);
 
   // 解析作答 JSON（失败则回退为原始文本兜底）
   let files: AttachmentFileMeta[] = [];
@@ -181,7 +181,7 @@ async function gradeAttachmentQuestion(
   // 提取附件文本（尽力而为，失败不阻断）
   let extractedText = '';
   try {
-    extractedText = await extractFilesText(files.map((f) => ({ path: f.path })));
+    extractedText = await extractFilesText(files.map((f) => ({ path: f.path })), attachmentStudentId);
   } catch { extractedText = ''; }
 
   const fileNames = files.map((f) => f.name || f.path).filter(Boolean);
@@ -224,7 +224,8 @@ ${templateBlocks.length ? templateBlocks.join('\n') : '（学生未填写实验�
     client,
     GRADING_SYSTEM_PROMPT,
     rulesBlock ? `${prompt}\n\n${rulesBlock}` : prompt,
-    0.2
+    0.2,
+    value => validateGradingResult(value, baseFull, questionData.knowledge_point_id),
   );
   // 归一化 AI 生成概率（0~1 内/越界/缺失均兜底）
   if (typeof result.ai_generated_probability === 'number' && Number.isFinite(result.ai_generated_probability)) {
@@ -241,7 +242,9 @@ export async function computeGrade(
   knowledgePointName: string,
   forwardHeaders?: Headers,
   configRules?: GradingRules | null,
-  scoreOverride?: number // 布置时按难度/题型分配的本题满分（未分配时回退 default_score）
+  scoreOverride?: number, // 布置时按难度/题型分配的本题满分（未分配时回退 default_score）
+  usage?: UsageContext,
+  attachmentStudentId?: number,
 ): Promise<GradingResult> {
   // 满分：优先作业分配的分数，其次题目 default_score
   const baseFull = scoreOverride ?? questionData.default_score ?? 10;
@@ -293,12 +296,12 @@ export async function computeGrade(
       baseFull,
       knowledgePointName,
       configRules,
-      forwardHeaders
+      forwardHeaders, usage, attachmentStudentId
     );
   }
 
   // 3. 主观题 AI 批改
-  const client = await createAIClient(forwardHeaders ? HeaderUtils.extractForwardHeaders(forwardHeaders) : undefined);
+  const client = await createAIClient(forwardHeaders ? HeaderUtils.extractForwardHeaders(forwardHeaders) : undefined, usage);
   const prompt = buildGradingPrompt({
     questionContent: questionData.content,
     questionType: questionData.question_type,
@@ -315,7 +318,7 @@ export async function computeGrade(
     configRules.deduction_rules ? `【扣分规则】\n${configRules.deduction_rules}` : '',
     configRules.comment_style ? `【评语风格要求】${configRules.comment_style}` : '',
   ].filter(Boolean).join('\n\n') : '';
-  const result = await invokeStructured<GradingResult>(client, GRADING_SYSTEM_PROMPT, rulesBlock ? `${prompt}\n\n${rulesBlock}` : prompt, 0.2);
+  const result = await invokeStructured<GradingResult>(client, GRADING_SYSTEM_PROMPT, rulesBlock ? `${prompt}\n\n${rulesBlock}` : prompt, 0.2, value => validateGradingResult(value, baseFull, questionData.knowledge_point_id));
   // 归一化 AI 生成概率（0~1 内/越界/缺失均兜底），确保 DB 存储与前端展示安全
   if (typeof result.ai_generated_probability === 'number' && Number.isFinite(result.ai_generated_probability)) {
     result.ai_generated_probability = Math.min(1, Math.max(0, result.ai_generated_probability));
@@ -355,8 +358,9 @@ export function maybeAutoPublishGrades(_assignmentId: number): boolean {
 export async function notifyGraded(studentId: number, assignmentId: number): Promise<void> {
   try {
     const db = getDb();
-    const asgn = (await db.select({ title: assignment.title })
+    const asgn = (await db.select({ title: assignment.title, published: assignment.grades_published })
       .from(assignment).where(eq(assignment.id, assignmentId)).limit(1).execute())[0];
+    if (!asgn?.published || hasPendingRelease(assignmentId, studentId)) return;
     await db.insert(notification).values({
       user_id: studentId,
       type: 'grade',
@@ -383,6 +387,8 @@ export async function recordGrading(params: {
   answerId: number;
   result: GradingResult;
   notify?: boolean;
+  expectedVersion?: string;
+  expectedGrades?: string;
 }): Promise<number | null> {
   const db = getDb();
   const { questionData, studentId, assignmentId, studentAnswer, answerId, result, notify = false } = params;
@@ -390,7 +396,7 @@ export async function recordGrading(params: {
   // AI 批改结果健壮性兜底（覆盖 computeGrade 全部返回路径）：
   // 幻觉可能返回超满分/负数/非数字的 total_score，或越界的维度分、非数组的 annotations。
   // 统一 clamp 到合法范围再入库，避免单题分>满分、总分虚高、或 PG 数字列写入报错。
-  const full = Number(result.full_score) && Number(result.full_score) >= 0 ? Number(result.full_score) : Number(questionData.default_score || 10);
+  const full = Number.isFinite(Number(result.full_score)) && Number(result.full_score) >= 0 ? Number(result.full_score) : Number(questionData.default_score || 10);
   const rawTotal = Number(result.total_score);
   result.total_score = Number.isFinite(rawTotal) ? Math.min(full, Math.max(0, rawTotal)) : 0;
   result.full_score = full;
@@ -406,6 +412,11 @@ export async function recordGrading(params: {
   if (!Array.isArray(result.annotations)) result.annotations = [];
 
   const gradingTaskId = db.transaction((tx) => {
+    gradingExecution.getStore()?.assertCurrent();
+    if (params.expectedVersion !== undefined && (
+      gradingVersion(tx, assignmentId, studentId, questionData.id) !== params.expectedVersion ||
+      currentGrades(tx, assignmentId, studentId, questionData.id) !== params.expectedGrades
+    )) throw new Error('GRADING_INPUT_CHANGED');
     // 防重复累计：同一 (assignment, student, question) 此前若已批改（含退回后重批），旧行置 superseded 作废，
     // 各汇总只认最新一条 completed，避免总分/题数因行数叠加而膨胀。
     tx.update(gradingTask)
@@ -450,7 +461,12 @@ export async function recordGrading(params: {
           eq(errorBook.assignment_id, assignmentId),
         ))
         .limit(1).all();
-      if (!existing[0]) {
+      if (existing[0]) {
+        tx.update(errorBook).set({grading_task_id:taskId,student_answer:studentAnswer,
+          correct_answer:questionData.answer,error_type:result.error_type || 'wrong',
+          review_status:'pending',review_count:0,next_review_at:new Date(Date.now()+86400000).toISOString()})
+          .where(eq(errorBook.id,existing[0].id)).run();
+      } else {
         tx.insert(errorBook).values({
           student_id: studentId,
           question_id: questionData.id,
@@ -467,45 +483,10 @@ export async function recordGrading(params: {
       }
     }
 
-    // 掌握度更新（单题粒度，指数平滑避免覆盖历史）
-    // 口径统一：掌握度=本次得分率（比例制，与 lib/mastery-sync、practice 一致），纠错计数按是否过半判对
-    const kpId = questionData.knowledge_point_id;
-    if (kpId) {
-      const isCorrect = result.total_score >= fullScore * 0.6;
-      const thisRate = scoreToMastery(result.total_score, fullScore);
-      const existingLog = tx.select({
-        id: knowledgeMasteryLog.id,
-        mastery_rate: knowledgeMasteryLog.mastery_rate,
-        error_count: knowledgeMasteryLog.error_count,
-      })
-        .from(knowledgeMasteryLog)
-        .where(and(
-          eq(knowledgeMasteryLog.student_id, studentId),
-          eq(knowledgeMasteryLog.knowledge_point_id, kpId),
-        ))
-        .limit(1).all();
-      const row = existingLog[0];
-      if (row) {
-        const oldRate = row.mastery_rate || 0;
-        const newRate = Math.round(oldRate * 0.7 + thisRate * 0.3);
-        tx.update(knowledgeMasteryLog)
-          .set({
-            mastery_rate: newRate,
-            error_count: (row.error_count || 0) + (isCorrect ? 0 : 1),
-            recorded_at: new Date().toISOString().split('T')[0],
-          })
-          .where(eq(knowledgeMasteryLog.id, row.id))
-          .run();
-      } else {
-        tx.insert(knowledgeMasteryLog).values({
-          student_id: studentId,
-          knowledge_point_id: kpId,
-          mastery_rate: thisRate,
-          error_count: isCorrect ? 0 : 1,
-          recorded_at: new Date().toISOString().split('T')[0],
-        }).run();
-      }
-    }
+    syncMasteryFromGrading({
+      studentId, knowledgePointId:questionData.knowledge_point_id,
+      score:result.total_score, fullScore, isCorrect:result.total_score>=fullScore*0.6,
+    });
 
     return taskId;
   });
@@ -524,6 +505,7 @@ export async function recordGrading(params: {
  * 供 ai/grade（单题）与 ai/grade/batch（批量循环）共用。
  */
 export async function gradeOneAndRecord(params: {
+  actor?: UsageContext['actor'];
   questionData: QuestionRow;
   studentId: number;
   assignmentId: number;
@@ -535,8 +517,18 @@ export async function gradeOneAndRecord(params: {
 }): Promise<{ result: GradingResult; gradingTaskId: number | null }> {
   // 教师自定义批改规则：按作业归属教师与课程匹配（实时查库，配置修改立即生效）
   const db = getDb();
+  const expectedVersion = gradingVersion(db, params.assignmentId, params.studentId, params.questionData.id);
+  const expectedGrades = currentGrades(db, params.assignmentId, params.studentId, params.questionData.id);
+  const submitted = db.select().from(answer).where(eq(answer.id, params.answerId)).get();
+  const liveQuestion = db.select().from(question).where(eq(question.id, params.questionData.id)).get();
+  if (!submitted || !submitted.is_submitted || submitted.returned || submitted.assignment_id !== params.assignmentId ||
+      submitted.student_id !== params.studentId || submitted.question_id !== params.questionData.id ||
+      (submitted.student_answer || '') !== params.studentAnswer || JSON.stringify(liveQuestion) !== JSON.stringify(params.questionData)) {
+    throw new Error('GRADING_INPUT_CHANGED');
+  }
   let configRules: GradingRules | null = null;
   let scoreOverride: number | undefined;
+  let courseId: number | undefined;
   try {
     const asgn = (await db.select({
       teacher_id: assignmentTable.teacher_id,
@@ -545,6 +537,7 @@ export async function gradeOneAndRecord(params: {
     })
       .from(assignmentTable).where(eq(assignmentTable.id, params.assignmentId)).limit(1).execute())[0];
     if (asgn) {
+      courseId = asgn.course_id;
       configRules = await getActiveGradingRules(asgn.teacher_id, asgn.course_id, params.questionData.question_type);
       const qs = (asgn.question_scores as Record<number, number> | null | undefined) ?? {};
       if (typeof qs[params.questionData.id] === 'number') scoreOverride = Number(qs[params.questionData.id]);
@@ -557,7 +550,9 @@ export async function gradeOneAndRecord(params: {
     params.knowledgePointName,
     params.forwardHeaders,
     configRules,
-    scoreOverride
+    scoreOverride,
+    {feature:'grade',actor:params.actor,courseId},
+    params.studentId
   );
 
   // 成绩等级映射（教师配置的等级划分）：overall_comment 前缀等级标签
@@ -575,6 +570,8 @@ export async function gradeOneAndRecord(params: {
     answerId: params.answerId,
     result,
     notify: params.notify,
+    expectedVersion,
+    expectedGrades,
   });
   return { result, gradingTaskId };
 }

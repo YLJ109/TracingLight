@@ -1,3 +1,5 @@
+import { studentResult } from '@/lib/student-assignment';
+import { canAccessCourse } from '@/lib/course-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
@@ -27,7 +29,7 @@ export async function GET(
       .execute();
     const assignmentData = assignmentRows[0] || null;
 
-    if (!assignmentData) {
+    if (!assignmentData || assignmentData.status === 'draft' || !await canAccessCourse(user, assignmentData.course_id)) {
       return NextResponse.json({ error: '作业不存在' }, { status: 404 });
     }
 
@@ -41,7 +43,7 @@ export async function GET(
 
     // 获取题目详情
     const questionIds: number[] = assignmentData.question_ids as number[] || [];
-    let questions: any[] = [];
+    let questions: (typeof question.$inferSelect)[] = [];
     if (questionIds.length > 0) {
       const fetched = await db.select()
         .from(question)
@@ -49,7 +51,7 @@ export async function GET(
         .execute();
       // 按 assignment.question_ids 的原始顺序返回，避免 .orderBy(id) 打乱教师题序
       const qMap = new Map(fetched.map((q) => [q.id, q]));
-      questions = questionIds.map((qid) => qMap.get(Number(qid))).filter(Boolean);
+      questions = questionIds.map((qid) => qMap.get(Number(qid))).filter(q => q !== undefined);
     }
 
     // 获取学生作答
@@ -72,9 +74,9 @@ export async function GET(
 
     // 构建题目+作答+批改的合并数据
     const answerMap = new Map(studentAnswers.map((a) => [a.question_id, a]));
-    const gradingMap = new Map(gradingTasks.map((g) => [g.question_id, g]));
-    // 成绩未发布前对学生隐藏批改分数（发布由老师"一键发布成绩"控制）
-    const gradesPublished = !!Number(assignmentData.grades_published ?? 0);
+    const result = studentResult(questionIds, studentAnswers, gradingTasks);
+    const gradingMap = result.latest;
+    const gradesPublished = !!assignmentData.grades_published && result.complete && !studentAnswers.some(a=>a.release_pending);
 
     const questionsWithAnswers = questions.map((q) => ({
       // 合并发布门控：成绩未发布时向学生隐藏参考答案(answer)与解析(analysis)，避免泄露
@@ -92,26 +94,19 @@ export async function GET(
       } : null,
     }));
 
-    // 计算总分
-    const totalScore = gradingTasks.reduce(
-      (sum: number, g) => sum + (g.teacher_override_score ?? g.total_score ?? 0), 0
-    );
-    const isSubmitted = studentAnswers.length > 0 && studentAnswers.every((a) => a.is_submitted);
-
-    // 退回状态：任一题被退回即视为整份作业被退回
-    const isReturned = studentAnswers.some((a) => a.returned);
     const returnComment = studentAnswers.find((a) => a.returned)?.return_comment || null;
 
     return NextResponse.json({
       success: true,
       data: {
         ...assignmentData,
+        student_id: sid,
         course: courseData ? { name: courseData.name } : null,
         questions: questionsWithAnswers,
-        my_score: gradesPublished && gradingTasks.length > 0 ? totalScore : null,
+        my_score: gradesPublished ? result.score : null,
         grades_published: gradesPublished,
-        is_submitted: isSubmitted,
-        returned: isReturned,
+        is_submitted: result.submitted,
+        returned: result.returned,
         return_comment: returnComment,
         answers: studentAnswers.map((a) => ({
           question_id: a.question_id,

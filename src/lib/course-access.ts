@@ -8,8 +8,8 @@
  * 统一收敛，避免任一角色查看不属于自己的课程内容。
  */
 import { getDb } from '@/storage/database/db';
-import { course, user } from '@/storage/database/shared/schema';
-import { eq } from 'drizzle-orm';
+import { course, user, courseRosterPolicy, courseMember } from '@/storage/database/shared/schema';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { ServerUser } from '@/lib/server-auth';
 
 /**
@@ -20,20 +20,57 @@ import type { ServerUser } from '@/lib/server-auth';
 export async function resolveStudentClassId(authUser: ServerUser): Promise<number | null> {
   const db = getDb();
   const row = (await db.select({ class_id: user.class_id }).from(user).where(eq(user.id, authUser.userId)).limit(1).execute())[0];
-  const dbClassId = row?.class_id ?? null;
-  return dbClassId ?? authUser.classId ?? null;
+  return row?.class_id ?? null;
+}
+
+// Both outer tables must be joined by class. A manual selection can only narrow that scope.
+export function selectedCourseMember() {
+  return sql`(not exists (select 1 from course_roster_policy p where p.course_id=${course.id} and p.manual=1)
+    or exists (select 1 from course_member cm where cm.course_id=${course.id} and cm.student_id=${user.id}))`;
+}
+
+export function hasCustomRoster(courseId:number) {
+  return getDb().select({manual:courseRosterPolicy.manual}).from(courseRosterPolicy)
+    .where(eq(courseRosterPolicy.course_id,courseId)).get()?.manual ?? false;
+}
+
+export function rosterSelections(courseIds:number[]) {
+  const db = getDb();
+  const selections = new Map<number,Set<number>>();
+  if (!courseIds.length) return selections;
+  const manual = db.select({id:courseRosterPolicy.course_id}).from(courseRosterPolicy)
+    .where(and(inArray(courseRosterPolicy.course_id,courseIds),eq(courseRosterPolicy.manual,true))).all();
+  for (const row of manual) selections.set(row.id,new Set());
+  if (selections.size) {
+    for (const member of db.select().from(courseMember).where(inArray(courseMember.course_id,[...selections.keys()])).all())
+      selections.get(member.course_id)?.add(member.student_id);
+  }
+  return selections;
+}
+
+export function courseStudentIds(courseId:number) {
+  return getDb().select({id:user.id}).from(user).innerJoin(course,eq(user.class_id,course.class_id))
+    .where(and(eq(course.id,courseId),eq(user.role,'student'),eq(user.is_active,true),selectedCourseMember()));
+}
+
+/** 可直接嵌入其他查询，避免权限检查与数据读取之间发生转班。 */
+export function studentCourseIds(studentId: number) {
+  return getDb().select({ id: course.id }).from(course)
+    .innerJoin(user, eq(user.class_id, course.class_id))
+    .where(and(eq(user.id, studentId), eq(user.role, 'student'), eq(user.is_active, true), selectedCourseMember()));
 }
 
 /** 判断当前用户是否有权访问指定课程 */
 export async function canAccessCourse(authUser: ServerUser, courseId: number): Promise<boolean> {
   const db = getDb();
   if (authUser.role === 'admin') return true;
+  if (authUser.role==='student') {
+    return !!db.select({id:course.id}).from(course)
+      .where(and(eq(course.id,courseId),inArray(course.id,studentCourseIds(authUser.userId)))).get();
+  }
   const row = (await db.select().from(course).where(eq(course.id, courseId)).limit(1).execute())[0];
   if (!row) return false;
   if (authUser.role === 'teacher') return row.teacher_id === authUser.userId;
-  if (authUser.role === 'student') {
-    return row.class_id != null && row.class_id === (await resolveStudentClassId(authUser));
-  }
   return false;
 }
 
@@ -47,9 +84,7 @@ export async function getAccessibleCourseIds(authUser: ServerUser): Promise<numb
     return (await db.select({ id: course.id }).from(course).where(eq(course.teacher_id, authUser.userId)).execute()).map((r) => r.id);
   }
   if (authUser.role === 'student') {
-    const classId = await resolveStudentClassId(authUser);
-    if (classId == null) return [];
-    return (await db.select({ id: course.id }).from(course).where(eq(course.class_id, classId)).execute()).map((r) => r.id);
+    return studentCourseIds(authUser.userId).all().map(row => row.id);
   }
   return [];
 }

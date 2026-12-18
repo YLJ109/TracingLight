@@ -6,8 +6,8 @@ import { eq, and, inArray } from 'drizzle-orm';
 import { canAccessCourse } from '@/lib/course-access';
 import { isObjectiveType } from '@/lib/objective-grading';
 import { htmlToPlainText } from '@/lib/rich-text';
-import { gradeOneAndRecord } from '@/services/grading.service';
-import { computePlagiarism, assessSuspicious } from '@/services/plagiarism/checker';
+import { enqueueGrading, gradingChanged } from '@/modules/jobs/grading-jobs';
+import { submissionSimilarity, assessSuspicious } from '@/services/plagiarism/checker';
 import { writeAudit } from '@/lib/audit';
 
 export async function POST(request: NextRequest) {
@@ -15,7 +15,12 @@ export async function POST(request: NextRequest) {
     const user = await requireAuth(request, 'student');
     if (!user) return NextResponse.json({ error: '未登录' }, { status: 401 });
     const db = getDb();
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || !Number.isSafeInteger(body.assignment_id) || !Array.isArray(body.answers) ||
+        body.answers.some((a: { question_id?: unknown; student_answer?: unknown }) =>
+          !Number.isSafeInteger(a?.question_id) || typeof a?.student_answer !== 'string')) {
+      return NextResponse.json({ error: '作答格式无效' }, { status: 400 });
+    }
     const { assignment_id, answers, monitor } = body as {
       assignment_id: number;
       answers: Array<{ question_id: number; student_answer: string }>;
@@ -45,10 +50,14 @@ export async function POST(request: NextRequest) {
       .where(eq(assignment.id, Number(assignment_id)))
       .limit(1)
       .all())[0];
-    if (!asgn) return NextResponse.json({ error: '作业不存在' }, { status: 404 });
+    if (!asgn || asgn.status === 'draft') return NextResponse.json({ error: '作业不存在' }, { status: 404 });
     // 越权防护：仅本班课程作业可提交
     if (!(await canAccessCourse(user, asgn.course_id))) return NextResponse.json({ error: '无权参与该作业' }, { status: 403 });
     const validQuestionIds = (asgn.question_ids || []) as number[];
+    const uniqueIds = new Set(answers.map(a => a.question_id));
+    if (uniqueIds.size !== answers.length || (!saveOnly && uniqueIds.size !== validQuestionIds.length)) {
+      return NextResponse.json({ error: '题目重复或不完整，请刷新作业后重试' }, { status: 400 });
+    }
     const invalidQids = answers.map((a) => a.question_id).filter((qid) => !validQuestionIds.includes(Number(qid)));
     if (invalidQids.length > 0) {
       return NextResponse.json({ error: '提交了不属于该作业的题目' }, { status: 400 });
@@ -68,27 +77,20 @@ export async function POST(request: NextRequest) {
     const isReturned = existingAnswers.some((a) => a.returned);
 
     // 成绩已公布 → 已提交学生的作答视为只读，禁止再提交/保存修改（教师退回重做除外）。
-    // 纯客观题作业会随每位学生首次提交即时发布，因此未提交的学生首次提交必须放行，否则其余学生将无法作答。
     if (Number(asgn.grades_published) === 1 && isCurrentlySubmitted && !isReturned) {
       return NextResponse.json({ error: '该作业成绩已公布，已提交的作答仅可查看，无法修改' }, { status: 403 });
     }
 
-    // ── 正式提交校验（草稿保存不校验，避免阻断中途存档）──
-    // 规则：
-    //  1. 作业已关闭/未发布 → 拒绝
-    //  2. 已整份提交且未退回 → 提交即锁定：除非教师开启补交（allow_resubmit）或退回重做，否则拒绝再次提交
-    //  3. 作业处于退回重做（answer.returned=1）→ 允许重新提交
+    if (saveOnly && existingAnswers.some(a => a.is_submitted && !a.returned)) {
+      return NextResponse.json({ error: '已提交的作答不能被草稿覆盖' }, { status: 409 });
+    }
+    if ((asgn.status === 'closed' && !isReturned && !asgn.allow_resubmit) || (asgn.end_time && Date.now() > Date.parse(asgn.end_time) && !asgn.allow_resubmit && !isReturned)) {
+      return NextResponse.json({ error: '作业已截止，无法保存或提交' }, { status: 400 });
+    }
+    if (asgn.start_time && Date.parse(asgn.start_time) > Date.now()) {
+      return NextResponse.json({ error: '作业尚未开始' }, { status: 400 });
+    }
     if (!saveOnly) {
-      if (asgn.status === 'closed') {
-        return NextResponse.json({ error: '该作业已关闭，无法提交' }, { status: 400 });
-      }
-      if (asgn.status === 'draft') {
-        return NextResponse.json({ error: '该作业尚未发布，无法提交' }, { status: 400 });
-      }
-      // 超过截止时间自动关闭提交（C6）：除非教师开启补考重开（allow_resubmit）或该生处于退回重做（isReturned），否则拒绝。
-      if (asgn.end_time && now > asgn.end_time && !asgn.allow_resubmit && !isReturned) {
-        return NextResponse.json({ error: '已超过截止时间，提交通道已关闭' }, { status: 400 });
-      }
       // 正式提交即锁定（对标学习通）：一经提交即不再允许修改，除非退回重做或教师开放补交
       if (isCurrentlySubmitted && !isReturned) {
         if (!asgn.allow_resubmit) {
@@ -131,18 +133,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Upsert: delete existing answers, then insert new ones
     const result = db.transaction((tx) => {
-      for (const qId of answers.map((a) => a.question_id)) {
-        tx.delete(answer)
-          .where(and(
-            eq(answer.assignment_id, assignment_id),
-            eq(answer.student_id, studentId),
-            eq(answer.question_id, qId)
-          ))
-          .all();
-      }
-
       const rows = answers.map((a) => {
         const qid = a.question_id;
         const prev = existingMap.get(Number(qid));
@@ -169,15 +160,31 @@ export async function POST(request: NextRequest) {
           student_answer: a.student_answer,
           is_submitted: true,
           submitted_at: now,
+          release_pending: !!asgn.grades_published,
           returned: false,
           returned_at: null,
           return_comment: null,
         };
       });
 
-      tx.insert(answer).values(rows).run();
+      if (!saveOnly && existingAnswers.length) {
+        tx.update(gradingTask).set({ status: 'superseded' }).where(and(
+          eq(gradingTask.assignment_id, assignment_id),
+          eq(gradingTask.student_id, studentId),
+          eq(gradingTask.status, 'completed'),
+          inArray(gradingTask.question_id, rows.map(row => row.question_id)),
+        )).run();
+      }
+      for (const row of rows) {
+        tx.insert(answer).values(row).onConflictDoUpdate({
+          target: [answer.assignment_id, answer.student_id, answer.question_id],
+          set: row,
+        }).run();
+      }
 
-      // Return the inserted data
+      // 作答与对应版本的任务同时提交，事务回滚时不会留下孤立任务。
+      if (!saveOnly) enqueueGrading(asgn.teacher_id, assignment_id, studentId, false);
+
       return tx.select()
         .from(answer)
         .where(and(
@@ -186,44 +193,6 @@ export async function POST(request: NextRequest) {
         ))
         .all();
     });
-
-    // 关键写路径即时落盘：提交成功后立刻持久化，避免崩溃丢失（T-2）
-    try { saveDb(); } catch { /* 定时持久化兜底 */ }
-
-    // ── 客观题提交即时预判分（规则引擎，无 AI，确定且耗时极低）──
-    // 仅正式提交触发；草稿保存不判分。客观题提交时先用规则引擎算出最终分并落库，
-    // 但**不自动公布**——成绩/答案/解析仅教师批改复核并手动「公布成绩」后对学生可见（教师主导）。
-    // 主观题不在此处调用 AI，仅进入待批队列，由教师在批改台「AI 批量批改」后复核公布。
-    const objectiveGrades: Array<{ question_id: number; total_score: number; full_score: number }> = [];
-    if (!saveOnly && result.length > 0) {
-      const qRows = validQuestionIds.length > 0
-        ? db.select().from(question).where(inArray(question.id, validQuestionIds)).all()
-        : [];
-      const ansById = new Map(result.map((r) => [r.question_id, r]));
-      for (const q of qRows) {
-        if (!isObjectiveType(q.question_type)) continue;
-        const ans = ansById.get(q.id);
-        try {
-          const { result: rr } = await gradeOneAndRecord({
-            questionData: q,
-            studentId,
-            assignmentId: assignment_id,
-            studentAnswer: ans?.student_answer || '',
-            answerId: ans?.id ?? 0,
-            knowledgePointName: '',
-            notify: false,
-          });
-          objectiveGrades.push({ question_id: q.id, total_score: rr.total_score, full_score: rr.full_score });
-        } catch (e) {
-          console.error('Objective instant grading failed', q.id, e);
-        }
-      }
-    }
-
-    const objectiveSummary = objectiveGrades.length > 0
-      ? { total_score: objectiveGrades.reduce((s, g) => s + g.total_score, 0),
-          full_score: objectiveGrades.reduce((s, g) => s + g.full_score, 0) }
-      : null;
 
     // ── 防作弊监督：记录作答行为 + 学生端对全班查重 + 系统判疑（提交即回落 answer_monitor）──
     // 定位为「监督采集 + 系统提示 + 老师复核」，因前端 JS 可被绕过，不作绝对判罚。
@@ -265,8 +234,7 @@ export async function POST(request: NextRequest) {
               ))
               .all())
               .filter((r) => r.student_id !== studentId);
-            const all = [{ student_id: studentId, text: mine }, ...peers.map((p) => ({ student_id: p.student_id, text: p.student_answer || '' }))];
-            similarity = Math.max(similarity, computePlagiarism(all).max_similarity);
+            similarity = Math.max(similarity, submissionSimilarity(mine, peers.map(p=>p.student_answer || '')));
           }
           maxSimilarity = similarity;
         }
@@ -314,7 +282,7 @@ export async function POST(request: NextRequest) {
         } else {
           db.insert(answerMonitor).values(monitorRow).run();
         }
-        try { saveDb(); } catch { /* 兜底 */ }
+
       } catch (e) {
         console.error('Monitor persistence failed', e);
       }
@@ -336,16 +304,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    saveDb();
+    if (!saveOnly) gradingChanged(asgn.teacher_id);
     return NextResponse.json({
       success: true,
       data: result,
       count: result.length,
-      objectiveGrades,
-      objective_summary: objectiveSummary,
     });
   } catch (e) {
     if (e && typeof (e as { status?: number }).status === "number") return e as NextResponse;
-    console.error('Submit assignment error:', e);
+    console.error('Submit assignment error', e instanceof Error ? e.name : 'unknown');
     return NextResponse.json({ error: '提交作业失败' }, { status: 500 });
   }
 }

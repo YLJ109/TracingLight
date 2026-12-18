@@ -55,6 +55,7 @@ export const user = sqliteTable("user", {
   bio: text("bio"), // 个人简介
   avatar_url: text("avatar_url"),
   is_active: integer("is_active", { mode: "boolean" }).default(true),
+  ui_locale: text("ui_locale"),
   token_version: integer("token_version").default(0), // 改密/禁用时递增，使旧 JWT 全部失效
   created_at: text("created_at").default(sql`(CURRENT_TIMESTAMP)`),
 }, (table) => [
@@ -74,6 +75,37 @@ export const course = sqliteTable("course", {
 }, (table) => [
   index("course_teacher_id_idx").on(table.teacher_id),
   index("course_class_id_idx").on(table.class_id),
+]);
+
+export const academicSemester = sqliteTable("academic_semester", {
+  id: integer("id").primaryKey({autoIncrement:true}),
+  year: integer("year").notNull(),
+  term: integer("term").notNull(),
+  start: text("start_date").notNull(),
+  end: text("end_date").notNull(),
+  current: integer("is_current",{mode:"boolean"}).notNull().default(false),
+  version: integer("version").notNull().default(1),
+},table=>[
+  uniqueIndex("semester_year_term").on(table.year,table.term),
+  uniqueIndex("semester_current").on(table.current).where(sql`${table.current} = 1`),
+]);
+
+// No policy row means the entire current class. A manual roster may intentionally be empty.
+export const courseRosterPolicy = sqliteTable("course_roster_policy", {
+  course_id: integer("course_id").primaryKey().references(() => course.id, {onDelete:"cascade"}),
+  manual: integer("manual", {mode:"boolean"}).notNull().default(false),
+  version: integer("version").notNull().default(0),
+});
+export const courseMember = sqliteTable("course_member", {
+  course_id: integer("course_id").notNull().references(() => course.id, {onDelete:"cascade"}),
+  student_id: integer("student_id").notNull().references(() => user.id, {onDelete:"cascade"}),
+}, table => [uniqueIndex("course_member_unique").on(table.course_id,table.student_id)]);
+
+export const courseAssistant = sqliteTable("course_assistant", {
+  course_id: integer("course_id").notNull().references(() => course.id, {onDelete:"cascade"}),
+  assistant_id: integer("assistant_id").notNull().references(() => user.id, {onDelete:"cascade"}),
+}, table => [
+  uniqueIndex("course_assistant_unique").on(table.assistant_id,table.course_id),
 ]);
 
 // ===================== 教学资源层 =====================
@@ -207,6 +239,7 @@ export const answer = sqliteTable("answer", {
   returned: integer("returned", { mode: "boolean" }).default(false), // 教师退回重做标记
   returned_at: text("returned_at"),
   return_comment: text("return_comment"),
+  release_pending: integer("release_pending", { mode: "boolean" }).notNull().default(false),
   created_at: text("created_at").default(sql`(CURRENT_TIMESTAMP)`),
 }, (table) => [
   index("ans_assignment_id_idx").on(table.assignment_id),
@@ -825,7 +858,7 @@ export const examAttempt = sqliteTable("exam_attempt", {
   ip: text("ip"),
   face_verified: integer("face_verified", { mode: "boolean" }).default(false),
   face_verified_at: text("face_verified_at"),
-  face_strategy: text("face_strategy"), // once / continuous
+  face_strategy: text("face_strategy"), // once / continuous / skipped
   risk_score: real("risk_score").default(0), // 作弊风险分 0~100
   risk_flags: text("risk_flags", { mode: "json" }), // 命中异常标记
   switch_count: integer("switch_count").default(0), // 切屏/退全屏累计
@@ -878,7 +911,7 @@ export const examGrading = sqliteTable("exam_grading", {
   unmastered_knowledge_ids: text("unmastered_knowledge_ids", { mode: "json" }),
   error_type: text("error_type"),
   overall_comment: text("overall_comment"),
-  status: text("status").default("pending"), // pending / completed / failed
+  status: text("status").default("pending"), // queued / pending / completed / failed
   teacher_override_score: real("teacher_override_score"),
   ai_generated_probability: real("ai_generated_probability"),
   created_at: text("created_at").default(sql`(CURRENT_TIMESTAMP)`),
@@ -922,3 +955,83 @@ export const examAppeal = sqliteTable("exam_appeal", {
   index("xap_exam_id_idx").on(table.exam_id),
   index("xap_student_id_idx").on(table.student_id),
 ]);
+export const attendanceSession = sqliteTable('attendance_session', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  course_id: integer('course_id').notNull().references(() => course.id),
+  teacher_id: integer('teacher_id').notNull().references(() => user.id),
+  class_id: integer('class_id').notNull().references(() => classInfo.id),
+  started_at: integer('started_at').notNull(),
+  ends_at: integer('ends_at').notNull(),
+  code: text('code'),
+}, t => [index('attendance_course_idx').on(t.course_id,t.ends_at)]);
+
+export const attendanceMember = sqliteTable('attendance_member', {
+  session_id: integer('session_id').notNull().references(() => attendanceSession.id),
+  student_id: integer('student_id').notNull().references(() => user.id),
+  signed_at: integer('signed_at'),
+  failures: integer('failures').notNull().default(0),
+}, t => [
+  uniqueIndex('attendance_unique').on(t.session_id,t.student_id),
+  index('attendance_student_idx').on(t.student_id,t.session_id),
+]);
+
+export const classroomActivity = sqliteTable('classroom_activity', {
+  id: integer('id').primaryKey({autoIncrement:true}),
+  courseId: integer('course_id').notNull().references(()=>course.id),
+  teacherId: integer('teacher_id').notNull().references(()=>user.id),
+  classId: integer('class_id').notNull().references(()=>classInfo.id),
+  kind: text('kind', {enum:['draw','buzz','poll','quiz','group','survey']}).notNull(),
+  title: text('title').notNull(),
+  options: text('options',{mode:'json'}).$type<string[]>().notNull(),
+  answer: integer('answer'),
+  started: integer('started').notNull(),
+  end: integer('end').notNull(),
+  published: integer('published',{mode:'boolean'}).notNull().default(false),
+}, t=>[index('activity_course').on(t.courseId,t.end)]);
+
+export const classroomParticipant = sqliteTable('classroom_participant', {
+  activityId: integer('activity_id').notNull().references(()=>classroomActivity.id),
+  studentId: integer('student_id').notNull().references(()=>user.id),
+  team: integer('team'),
+  response: text('response'),
+  points: integer('points').notNull().default(0),
+}, t=>[uniqueIndex('activity_member').on(t.activityId,t.studentId),
+       index('participant_student').on(t.studentId,t.activityId)]);
+
+export const attendanceOverride = sqliteTable('attendance_override', {
+  session_id: integer('session_id').notNull().references(() => attendanceSession.id),
+  student_id: integer('student_id').notNull().references(() => user.id),
+  status: text('status').notNull(),
+  changed_at: integer('changed_at').notNull(),
+}, t => [uniqueIndex('attendance_override_unique').on(t.session_id,t.student_id)]);
+
+export const courseListing = sqliteTable('course_listing', {
+  course_id:integer('course_id').primaryKey().references(()=>course.id),
+  class_id:integer('class_id').notNull().references(()=>classInfo.id),
+  state:text('state').notNull(),
+});
+
+export const modelUsage = sqliteTable('model_usage',{
+  id:integer('id').primaryKey({autoIncrement:true}),
+  day:text('day').notNull(),model:text('model').notNull(),
+  cacheHit:integer('cache_hit'),
+  input:integer('input'),output:integer('output'),cost:real('cost'),bytes:integer('bytes').notNull(),
+}, t=>[index('usage_by_day').on(t.day)]);
+
+export const modelUsageContext = sqliteTable('model_usage_context',{
+  usageId:integer('usage_id').primaryKey().references(()=>modelUsage.id,{onDelete:'cascade'}),
+  feature:text('feature').notNull(),
+  actorId:integer('actor_id').references(()=>user.id,{onDelete:'set null'}),
+  actorRole:text('actor_role'),
+  courseId:integer('course_id').references(()=>course.id,{onDelete:'set null'}),
+});
+
+export const groupFile=sqliteTable('group_file',{
+  activityId:integer('activity_id').notNull().references(()=>classroomActivity.id),
+  team:integer('team').notNull(),filename:text('filename').notNull(),payload:text('payload').notNull(),
+},t=>[uniqueIndex('one_group_file').on(t.activityId,t.team)]);
+
+export const attendanceZone=sqliteTable('attendance_zone',{
+  sessionId:integer('session_id').primaryKey().references(()=>attendanceSession.id),
+  lat:real('lat').notNull(),lng:real('lng').notNull(),
+});

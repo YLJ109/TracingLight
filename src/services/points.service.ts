@@ -2,20 +2,19 @@
  * 积分服务 —— 所有积分变动的唯一入口
  *
  * 设计要点：
- * 1. 双口径：total_earned（总积分，只增不减，排行榜依据）与 balance（可用积分，可消费）
+ * 1. 双口径：total_earned（总积分，撤销误发时冲减，排行榜依据）与 balance（可用积分，可消费）
  *    不变式：balance = total_earned - total_spent - expired
  * 2. 幂等：idempotency_key 唯一；幂等判断与写入置于同一事务内，避免并发 TOCTOU 双重入账
  * 3. 日上限：同一 biz_type 每日获取上限，超限返回 capped（不报错，积分为 0）
  * 4. 事务：读账户→更新账户→写流水整体包进 db.transaction，任一步失败整体回滚
  * 5. 原子扣减：消费用条件更新（WHERE user_id=? AND balance>=?）+ 受影响行数判定，防透支/超卖
- * 6. PostgreSQL：事务自动提交/回滚，无需手动 saveDb（保留为兼容性 no-op）。
+ * 6. SQLite 事务保证积分及流水一致，sql.js 模式由调用方在提交后持久化。
  */
 import { getDb } from '@/storage/database/db';
 import { pointsAccount, pointsLedger } from '@/storage/database/shared/schema';
 import { eq, and, sql } from 'drizzle-orm';
-import type { PgDatabase, PgTransaction } from 'drizzle-orm/pg-core';
 
-/** PostgreSQL 数据库 / 事务句柄（宽泛泛型以兼容实际 schema 实例） */
+/** 从实际 Drizzle 实例推导数据库与事务类型 */
 type PointsDb = ReturnType<typeof getDb>;
 type PointsTx = Parameters<Parameters<PointsDb['transaction']>[0]>[0];
 type PointsQ = PointsDb | PointsTx;
@@ -188,7 +187,7 @@ export function awardPoints(p: AwardParams): PointsResult {
  * 消费积分（只扣可用积分与累计消耗，不动总积分 —— 消费不掉排行）
  * 用条件更新（WHERE balance >= ?）原子扣减 + 受影响行数判定，防透支/超卖
  */
-export function spendPointsTx(tx: PointsTx, p: SpendParams): PointsResult {
+export function spendPointsTx(tx: PointsTx, p: SpendParams, mode: 'spend' | 'reverseGrant' = 'spend'): PointsResult {
   const amount = Math.max(0, Math.floor(p.amount));
   const acc = getOrCreateAccountOn(tx, p.user_id);
 
@@ -210,7 +209,9 @@ export function spendPointsTx(tx: PointsTx, p: SpendParams): PointsResult {
   const updated = tx.update(pointsAccount)
     .set({
       balance: sql`${pointsAccount.balance} - ${amount}`,
-      total_spent: sql`${pointsAccount.total_spent} + ${amount}`,
+      ...(mode === 'reverseGrant'
+        ? {total_earned:sql`${pointsAccount.total_earned} - ${amount}`}
+        : {total_spent:sql`${pointsAccount.total_spent} + ${amount}`}),
       version: sql`${pointsAccount.version} + 1`,
       updated_at: nowStr(),
     })
@@ -227,11 +228,11 @@ export function spendPointsTx(tx: PointsTx, p: SpendParams): PointsResult {
   }
 
   const newBalance = (acc.balance || 0) - amount;
-  const newSpent = (acc.total_spent || 0) + amount;
+  const netEarned = (acc.total_earned ?? 0) - (mode === 'reverseGrant' ? amount : 0);
 
   tx.insert(pointsLedger).values({
     user_id: p.user_id,
-    direction: 'spend',
+    direction: mode === 'reverseGrant' ? 'adjust' : 'spend',
     amount,
     balance_after: newBalance,
     biz_type: p.biz_type,
@@ -242,7 +243,7 @@ export function spendPointsTx(tx: PointsTx, p: SpendParams): PointsResult {
     created_at: nowStr(),
   }).run();
 
-  return { ok: true, amount, balance: newBalance, total_earned: acc.total_earned ?? 0 };
+  return { ok: true, amount, balance: newBalance, total_earned: netEarned };
 }
 
 /** 消费积分（自管理事务） */

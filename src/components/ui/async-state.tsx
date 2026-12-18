@@ -1,5 +1,6 @@
 "use client";
 
+import { Label as UiLabel } from '@/i18n/locale';
 import { ReactNode } from "react";
 import { AlertCircle, ArrowLeft, Loader2, Inbox, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,7 @@ export function AsyncState({
     return (
       <div className={cn("flex flex-col items-center justify-center gap-3", minHeight, className)}>
         <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
-        <p className="text-sm text-muted-foreground">{label}</p>
+        <p className="text-sm text-muted-foreground"><UiLabel>{label}</UiLabel></p>
       </div>
     );
   }
@@ -59,18 +60,18 @@ export function AsyncState({
           <AlertCircle className="w-7 h-7 text-red-500" />
         </div>
         <div className="text-center">
-          <p className="text-sm font-medium text-slate-700">{error ?? "加载失败，请稍后重试"}</p>
-          <p className="text-xs text-slate-400 mt-1">可点击重试或返回上级页面</p>
+          <p className="text-sm font-medium text-slate-700"><UiLabel>{error ?? "加载失败，请稍后重试"}</UiLabel></p>
+          <p className="text-xs text-slate-400 mt-1"><UiLabel>可点击重试或返回上级页面</UiLabel></p>
         </div>
         <div className="flex items-center gap-2">
           {onRetry && (
             <Button variant="outline" size="sm" onClick={onRetry}>
-              <RefreshCw className="w-4 h-4 mr-1.5" /> 重试
+              <RefreshCw className="w-4 h-4 mr-1.5" /> <UiLabel>重试</UiLabel>
             </Button>
           )}
           {onBack && (
             <Button variant="ghost" size="sm" onClick={onBack}>
-              <ArrowLeft className="w-4 h-4 mr-1.5" /> 返回
+              <ArrowLeft className="w-4 h-4 mr-1.5" /> <UiLabel>返回</UiLabel>
             </Button>
           )}
         </div>
@@ -85,8 +86,8 @@ export function AsyncState({
         {emptyIcon ?? <Inbox className="w-7 h-7" />}
       </div>
       <div className="text-center">
-        <p className="text-sm font-medium text-slate-600">{emptyTitle}</p>
-        {emptyDescription && <p className="text-xs text-slate-400 mt-1">{emptyDescription}</p>}
+        <p className="text-sm font-medium text-slate-600"><UiLabel>{emptyTitle}</UiLabel></p>
+        {emptyDescription && <p className="text-xs text-slate-400 mt-1"><UiLabel>{emptyDescription}</UiLabel></p>}
       </div>
     </div>
   );

@@ -44,6 +44,7 @@ export const ERROR_TYPE_LABELS: Record<string, string> = {
   empty: "未作答",
   careless: "粗心大意",
   typo: "书写错误",
+  practice: "练习错题",
   other: "其他",
 };
 

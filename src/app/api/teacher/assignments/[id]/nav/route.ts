@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
-import { eq, and, inArray, desc } from 'drizzle-orm';
-import { assignment, user, gradingTask, answer } from '@/storage/database/shared/schema';
-import { getTeacherClassIds } from '@/lib/teacher-scope';
+import { eq, and, desc } from 'drizzle-orm';
+import { assignment } from '@/storage/database/shared/schema';
+import { rosterStats } from '@/services/assignment-roster';
 
 /**
  * 批改台导航数据（对标学习通「上一份/下一份作业、上一人/下一人」）：
@@ -39,7 +39,7 @@ export async function GET(
     const courseAssignments = await db.select({ id: assignment.id, title: assignment.title, created_at: assignment.created_at })
       .from(assignment)
       .where(and(eq(assignment.course_id, asgn.course_id), eq(assignment.teacher_id, authUser.userId)))
-      .orderBy(desc(assignment.created_at))
+      .orderBy(desc(assignment.created_at), desc(assignment.id))
       .execute();
     const curIdx = courseAssignments.findIndex((a) => a.id === assignmentId);
     const sibling = {
@@ -47,39 +47,13 @@ export async function GET(
       next: curIdx < courseAssignments.length - 1 ? courseAssignments[curIdx + 1] : null, // 下一份（更早）
     };
 
-    // ── 授课学生队列（跨租户安全：仅本人授课班级）──
-    const classIds = await getTeacherClassIds(authUser.userId);
-    const studentFilters = [eq(user.role, 'student'), eq(user.is_active, true)];
-    if (classIds.length > 0) studentFilters.push(inArray(user.class_id, classIds));
-    const students = await db.select({ id: user.id, real_name: user.real_name, student_level: user.student_level })
-      .from(user).where(and(...studentFilters)).execute();
-
-    // 本作业：已批 / 已提交
-    const gradings = await db.select({
-      student_id: gradingTask.student_id,
-      question_id: gradingTask.question_id,
-    }).from(gradingTask)
-      .where(and(eq(gradingTask.assignment_id, assignmentId), eq(gradingTask.status, 'completed')))
-      .execute();
-    const gradingSet = new Set(gradings.map((g) => `${g.student_id}:${g.question_id}`));
-
-    const answers = await db.select({ student_id: answer.student_id })
-      .from(answer)
-      .where(and(eq(answer.assignment_id, assignmentId), eq(answer.is_submitted, true)))
-      .execute();
-    const submittedSet = new Set(answers.map((a) => a.student_id));
-
+    const students = await rosterStats(authUser.userId, asgn.course_id, assignmentId, (asgn.question_ids as number[]) || []);
     const orderOf: Record<string, number> = { part: 0, submitted: 1, pending: 2, completed: 3 };
     const queue = students
       .map((s) => {
-        const gradedCount = gradings.filter((g) => g.student_id === s.id).length;
-        const submittedAll = submittedSet.has(s.id) && gradedCount === totalQuestions && totalQuestions > 0;
-        const status = submittedAll
-          ? 'completed'
-          : submittedSet.has(s.id)
-            ? (gradedCount > 0 ? 'part' : 'submitted')
-            : (gradedCount > 0 ? 'part' : 'pending');
-        return { studentId: s.id, studentName: s.real_name, studentLevel: s.student_level, status, gradedCount, totalQuestions };
+        const status = s.status === 'submitted' && s.completedCount > 0 ? 'part' : s.status;
+        return { studentId: s.studentId, studentName: s.studentName, studentLevel: s.studentLevel,
+          status, gradedCount: s.completedCount, totalQuestions };
       })
       .sort((a, b) => {
         const ra = orderOf[a.status] ?? 9;

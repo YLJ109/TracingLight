@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
-import { requireAuth } from '@/lib/server-auth';
+import { requireAuth, requireAuthWithStatus } from '@/lib/server-auth';
+import { csvText } from '@/lib/csv';
+import { QUESTION_TYPE_LABELS } from '@/lib/labels';
 import { gradingConfig, course } from '@/storage/database/shared/schema';
 import { eq, desc } from 'drizzle-orm';
 import { isCourseInTeacherScope } from '@/lib/teacher-scope';
+import { gradingComparison, gradingComparisonRows } from '@/services/grading-comparison';
 
 interface GradeLevel { min: number; label: string }
 
@@ -29,8 +32,22 @@ function validateGradeLevels(levels: unknown): { ok: boolean; error?: string; pa
 /** GET：教师批改规则列表 */
 export async function GET(request: NextRequest) {
   try {
-    const authUser = await requireAuth(request, 'teacher');
-    if (!authUser) return NextResponse.json({ error: '未登录' }, { status: 401 });
+    const {user:authUser,status} = await requireAuthWithStatus(request, 'teacher');
+    if (!authUser) return NextResponse.json({error:status===403?'无权访问':'未登录'}, {status});
+    if (request.nextUrl.searchParams.get('format')==='csv') {
+      const rows=gradingComparisonRows(authUser.userId);
+      const headers={'Cache-Control':'private, no-store'};
+      if (!rows.length) return new NextResponse(null,{status:204,headers});
+      const text=csvText([
+        ['课程','题型','满分','建议分','复核分','绝对分差','绝对分差（百分制）'],
+        ...rows.map(row=>[row.courseName,QUESTION_TYPE_LABELS[row.questionType],row.fullScore,
+          row.suggested,row.confirmed,row.absoluteGap,row.normalizedGap]),
+      ]);
+      return new NextResponse(text,{headers:{
+        ...headers,'Content-Type':'text/csv; charset=utf-8',
+        'Content-Disposition':'attachment; filename="grading-comparison.csv"',
+      }});
+    }
     const db = getDb();
     const rules = await db.select().from(gradingConfig)
       .where(eq(gradingConfig.teacher_id, authUser.userId))
@@ -46,6 +63,7 @@ export async function GET(request: NextRequest) {
     }
     return NextResponse.json({
       success: true,
+      comparison: gradingComparison(authUser.userId),
       data: rules.map((r) => ({ ...r, course_name: r.course_id ? courseMap.get(r.course_id) || '' : '' })),
     });
   } catch (e) {

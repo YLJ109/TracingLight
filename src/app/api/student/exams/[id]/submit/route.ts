@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, and } from 'drizzle-orm';
-import { examAttempt } from '@/storage/database/shared/schema';
-import { finalizeExamSubmission } from '@/lib/exam-submit';
+import { answerRevision } from '@/lib/exam-core';
+import { exam, examAnswer, examAttempt, examEnroll } from '@/storage/database/shared/schema';
+import { examSubmissionAnswers, finalizeExamSubmission } from '@/lib/exam-submit';
 import { writeAudit } from '@/lib/audit';
 import { saveDb } from '@/storage/database/db';
 
@@ -18,12 +20,30 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!attempt) return NextResponse.json({ error: '请先开始考试' }, { status: 403 });
   if (attempt.status !== 'in_progress') return NextResponse.json({ error: '考试已交卷' }, { status: 400 });
 
-  const res = await finalizeExamSubmission(attempt.id, 'manual');
+  const payload = request.body ? await request.json().catch(() => null) : { answers: [] };
+  if (payload?.attempt_id !== undefined && payload.attempt_id !== attempt.id)
+    return NextResponse.json({error:'考次已变更，请重新进入考试'},{status:409});
+  const parsed = z.object({ answers: examSubmissionAnswers }).safeParse(payload);
+  if (!parsed.success) return NextResponse.json({ error: '答卷格式无效' }, { status: 400 });
+  if (new Set(parsed.data.answers.map(a=>a.question_id)).size!==parsed.data.answers.length)
+    return NextResponse.json({error:'题目重复'},{status:400});
+  const paper=db.select().from(exam).where(eq(exam.id,examId)).get();
+  if (!paper || paper.status==='draft' || paper.status==='closed' || paper.grades_published)
+    return NextResponse.json({error:'本场考试已停止接收答卷'},{status:409});
+  const roster=db.select().from(examEnroll).where(eq(examEnroll.id,attempt.enroll_id)).get();
+  if(!roster||roster.allow===false||roster.enroll_status==='absent')return NextResponse.json({error:'请核对考试名单'},{status:403});
+  const version=answerRevision(db.select({saved_at:examAnswer.saved_at}).from(examAnswer).where(eq(examAnswer.attempt_id,attempt.id)).all());
+  if(payload.revision!==undefined && payload.revision!==version && Date.parse(attempt.deadline)>Date.now())
+    return NextResponse.json({error:'答卷已更新，请核对其他窗口的作答后再交卷'},{status:409});
+  const allowed=new Set((paper?.question_ids as number[])??[]);
+  if(parsed.data.answers.some(q=>!allowed.has(q.question_id)))return NextResponse.json({error:'题目不属于此试卷'},{status:400});
+  const expired = Date.parse(attempt.deadline) <= Date.now();
+  const res = await finalizeExamSubmission(attempt.id, expired ? 'exceed' : 'manual', parsed.data.answers);
   if (!res.submitted) return NextResponse.json({ error: res.reason || '交卷失败' }, { status: 400 });
 
   // 学生交卷埋点（静默，失败不影响响应）
   try {
-    writeAudit({
+    await writeAudit({
       operatorId: r.user.userId,
       operatorName: r.user.username,
       action: 'exam_submit',
@@ -35,5 +55,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     console.error('Exam submit audit error:', auditErr);
   }
 
+  saveDb();
   return NextResponse.json({ ok: true, submitted_at: new Date().toISOString() });
 }

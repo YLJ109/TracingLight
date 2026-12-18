@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, and, inArray } from 'drizzle-orm';
-import { exam, examGrading, question, user, errorBook, knowledgePoint } from '@/storage/database/shared/schema';
-import { computeGrade } from '@/services/grading.service';
+import { exam, examGrading, question, user, errorBook } from '@/storage/database/shared/schema';
+
 import { syncMasteryFromGrading } from '@/lib/mastery-sync';
-import { recordErrorBook, type GradableQuestion } from '@/lib/exam-grading';
+import { gradeExamQuestion, recordErrorBook, type GradableQuestion } from '@/lib/exam-grading';
 import { saveDb } from '@/storage/database/db';
 
 /** 教师：获取待批主观题（按题聚合学生作答） / 提交单题评分 */
@@ -19,6 +19,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (row.teacher_id !== r.user.userId) return NextResponse.json({ error: '无权限' }, { status: 403 });
 
   const pending = await db.select().from(examGrading).where(and(eq(examGrading.exam_id, examId), eq(examGrading.status, 'pending'))).execute();
+  const queued = db.select({id:examGrading.id}).from(examGrading)
+    .where(and(eq(examGrading.exam_id,examId),eq(examGrading.status,'queued'))).all();
   const qids = pending.map((p) => p.question_id);
   const questions = qids.length
     ? new Map((await db.select().from(question).where(inArray(question.id, qids)).execute()).map((q) => [q.id, q]))
@@ -57,7 +59,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     });
   }
 
-  return NextResponse.json({ exam: { id: row.id, title: row.title }, pending_count: pending.length, grouped });
+  return NextResponse.json({ exam: { id: row.id, title: row.title }, pending_count: pending.length, queued_count:queued.length, grouped });
 }
 
 /** 提交评分：更新 -> 联动错题本（扣分/答错） + 掌握度 */
@@ -77,54 +79,32 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   // 仅写为建议（status 仍 pending），教师复核后「采纳 AI 分」或手动改分，再手动公布成绩。
   if (body.action === 'ai_batch') {
     const pend = await db.select().from(examGrading).where(and(eq(examGrading.exam_id, examId), eq(examGrading.status, 'pending'))).execute();
-    const qids = [...new Set(pend.map((p) => p.question_id))];
-    const qMap = qids.length
-      ? new Map((await db.select().from(question).where(inArray(question.id, qids)).execute()).map((q) => [q.id, q]))
-      : new Map();
-    const kpName = async (id: number) =>
-      (await db.select({ name: knowledgePoint.name }).from(knowledgePoint).where(eq(knowledgePoint.id, id)).execute())[0]?.name || '';
     let done = 0;
     let fail = 0;
     for (const g of pend) {
-      const q = qMap.get(g.question_id);
-      if (!q) continue;
       try {
-        const full = g.full_score || q.default_score || 10;
-        const res = await computeGrade(q as any, g.student_answer || '', await kpName(g.knowledge_point_id), undefined, null, full);
-        const totalScore = typeof res.total_score === 'number' ? res.total_score : null;
-        const correct = totalScore != null && totalScore >= full;
-        await db.update(examGrading).set({
-          total_score: totalScore,
-          overall_comment: res.overall_comment || null,
-          dimension_scores: res.dimension_scores ?? null,
-          annotations: res.annotations ?? null,
-          unmastered_knowledge_ids: correct ? (res.unmastered_knowledge_ids?.length ? res.unmastered_knowledge_ids : []) : (res.unmastered_knowledge_ids?.length ? res.unmastered_knowledge_ids : [g.knowledge_point_id]),
-          error_type: res.error_type || null,
-          ai_generated_probability: res.ai_generated_probability ?? null,
-        }).where(eq(examGrading.id, g.id)).execute();
-        done++;
-      } catch (e) {
-        console.error('Exam AI batch grading failed', g.id, e);
+        if (await gradeExamQuestion(g,{actor:r.user,courseId:row.course_id})) done++;
+      } catch {
         fail++;
       }
     }
-    try { saveDb(); } catch { /* 兜底 */ }
+    saveDb();
     return NextResponse.json({ ok: true, done, fail });
   }
 
-  if (!body.items) return NextResponse.json({ error: '参数错误' }, { status: 400 });
+  if (!Array.isArray(body.items)||!body.items.length||body.items.some((item:{score?:number;grading_id?:number})=>!item||!Number.isFinite(item.score)||!Number.isInteger(item.grading_id))) return NextResponse.json({ error: '参数错误' }, { status: 400 });
 
   const now = new Date().toISOString();
   for (const it of body.items) {
     const g = (await db.select().from(examGrading).where(eq(examGrading.id, it.grading_id)).execute())[0];
-    if (!g || g.exam_id !== examId) continue;
+    if (!g || g.exam_id !== examId) return NextResponse.json({error:'批改记录不属于此考试'},{status:403});
     const score = Number(it.score);
       if (!Number.isFinite(score) || score < 0 || score > (g.full_score || 0)) {
         return NextResponse.json({ error: '分值不合法（须为 0~满分内的数值）' }, { status: 400 });
       }
     const comment = it.comment || g.overall_comment; // 未填评语则保留 AI 评语
     await db.update(examGrading).set({
-      total_score: score, status: 'completed', overall_comment: comment, completed_at: now,
+      total_score: score, teacher_override_score:score, status: 'completed', overall_comment: comment, completed_at: now,
     }).where(eq(examGrading.id, g.id)).execute();
 
     // 幂等守卫：已批改且分值未变的重放（教师复核存档/接口重放），
@@ -137,11 +117,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // 统一掌握度回写（与作业/申诉同一口径：指数平滑，按得分率计，答错累计错误计数）
     await syncMasteryFromGrading({ studentId: g.student_id, knowledgePointId: g.knowledge_point_id, score, fullScore: g.full_score || 0, isCorrect: correct });
 
-    // 错题本联动：答错且非空答 → 入错题本（幂等，经统一入口 recordErrorBook 写入真实 AI 归因）；答对 → 仅当已有错题记录时标记已掌握并清除复习排期。
-    // 与考试客观题共用同一入口（exam-grading.recordErrorBook）：新题调用 error-analysis 生成 error_analysis/knowledge_explanation/learning_suggestion，
-    // AI 失败静默落 null，学生端由 /api/ai/analyze-error 兜底补全，不阻塞批改主流程。
+    // 仅更新本次考试的错题。
     const exist = (await db.select().from(errorBook)
-      .where(and(eq(errorBook.student_id, g.student_id), eq(errorBook.question_id, g.question_id))).execute())[0];
+      .where(and(eq(errorBook.exam_id,examId), eq(errorBook.student_id, g.student_id), eq(errorBook.question_id, g.question_id))).execute())[0];
     if (!correct && (g.student_answer || '').trim() && !exist) {
       const q = (await db.select().from(question).where(eq(question.id, g.question_id)).execute())[0];
       if (q) {
@@ -153,12 +131,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           knowledge_point_id: q.knowledge_point_id,
           default_score: q.default_score || 10,
         };
-        await recordErrorBook(g.exam_id || examId, g.student_id, gradable, g.student_answer || '', g.error_type || 'subjective');
+        recordErrorBook(g.exam_id || examId, g.student_id, gradable, g.student_answer || '', g.error_type || 'subjective');
       }
     } else if (correct && exist) {
       await db.update(errorBook).set({ review_status: 'mastered', next_review_at: null, reviewed_at: now }).where(eq(errorBook.id, exist.id)).execute();
     }
   }
-  try { saveDb(); } catch { /* 定时持久化兜底 */ }
+  saveDb();
   return NextResponse.json({ ok: true });
 }

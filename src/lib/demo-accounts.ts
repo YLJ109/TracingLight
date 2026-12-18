@@ -1,6 +1,6 @@
 /**
  * 演示账号台账（单一事实源）
- * 与种子账号口径一致：学生 stu_{class}_{idx}（共 20），教师 teacher_0_{idx}（共 2），管理员 admin（1）。
+ * 与种子账号口径一致：学生 stu_{class}_{idx}（共 20），教师 teacher_0_{idx}（共 2），助教 ta_demo_{idx}（共 2），管理员 admin（1）。
  * 密码规则：管理员固定 123456，其余 = 用户名。
  * 该模块为纯数据，可被前端（登录抽屉）与服务端（seed 冒烟断言）同时引用。
  */
@@ -8,7 +8,7 @@
 export interface DemoUser {
   username: string;
   real_name: string;
-  role: 'student' | 'teacher' | 'admin';
+  role: 'student' | 'teacher' | 'assistant' | 'admin';
   level?: string;
 }
 
@@ -47,17 +47,24 @@ export const DEMO_STUDENTS: DemoUser[] = [
 export const demoPassword = (username: string): string =>
   username === 'admin' ? '123456' : username;
 
-// 便捷按角色取默认账号
-export const demoOfRole = (role: 'student' | 'teacher' | 'admin'): DemoUser => {
-  if (role === 'admin') return DEMO_ADMIN;
-  if (role === 'teacher') return DEMO_TEACHERS[0];
-  return DEMO_STUDENTS[0];
+export const DEMO_ASSISTANTS: DemoUser[] = [
+  { username: 'ta_demo_1', real_name: '林知夏', role: 'assistant' },
+  { username: 'ta_demo_2', real_name: '陈书言', role: 'assistant' },
+];
+
+export const DEMO_USERS: Record<DemoUser['role'], DemoUser[]> = {
+  student: DEMO_STUDENTS,
+  teacher: DEMO_TEACHERS,
+  assistant: DEMO_ASSISTANTS,
+  admin: [DEMO_ADMIN],
 };
 
-// 冒烟断言常量：与种子生成数严格一致
+export const demoOfRole = (role: DemoUser['role']): DemoUser => DEMO_USERS[role][0];
+
 export const DEMO_COUNTS = {
   students: DEMO_STUDENTS.length,
   teachers: DEMO_TEACHERS.length,
+  assistants: DEMO_ASSISTANTS.length,
   admin: 1,
-  total: DEMO_STUDENTS.length + DEMO_TEACHERS.length + 1,
+  total: Object.values(DEMO_USERS).reduce((sum, users) => sum + users.length, 0),
 } as const;

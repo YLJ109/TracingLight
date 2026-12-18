@@ -1,3 +1,4 @@
+import { studentCourseIds } from '@/lib/course-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
@@ -18,7 +19,7 @@ export async function GET(request: NextRequest) {
     const stu = (await db.select({ class_id: user.class_id }).from(user)
       .where(eq(user.id, authUser.userId)).limit(1).execute())[0];
     const courseIds = stu?.class_id
-      ? (await db.select({ id: course.id }).from(course).where(eq(course.class_id, stu.class_id)).execute()).map((c) => c.id)
+      ? (await db.select({ id: course.id }).from(course).where(inArray(course.id,studentCourseIds(authUser.userId))).execute()).map((c) => c.id)
       : [];
 
     // 可见公告：本班课程公告 或 无课程限定公告
@@ -63,6 +64,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      viewerId: authUser.userId,
       data: visible.map((a) => ({
         ...a,
         teacher_name: teacherMap.get(a.teacher_id!) || '老师',

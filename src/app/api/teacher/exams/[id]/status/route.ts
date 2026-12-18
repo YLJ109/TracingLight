@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/storage/database/db';
+import { finalizeExamSubmission } from '@/lib/exam-submit';
+import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq } from 'drizzle-orm';
-import { exam, examEnroll, notification } from '@/storage/database/shared/schema';
+import { DraftError, publishExam } from '@/services/exam-drafts';
+import { examAttempt, exam } from '@/storage/database/shared/schema';
 
 /** 发布/激活/关闭考试（draft→scheduled/active，或手动 active/closed） */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -15,33 +17,28 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (row.teacher_id !== r.user.userId) return NextResponse.json({ error: '无权限' }, { status: 403 });
 
   const body = await request.json().catch(() => null);
-  const action = body?.action || 'publish'; // publish / activate / close
+  const action = body?.action; // publish / activate / close
 
-  const nowMs = Date.now();
-  let status = row.status;
   if (action === 'publish') {
-    if (row.status !== 'draft') return NextResponse.json({ error: '仅草稿可发布' }, { status: 400 });
-    const enr = await db.select({ id: examEnroll.id }).from(examEnroll).where(eq(examEnroll.exam_id, id)).execute();
-    if (enr.length === 0) return NextResponse.json({ error: '请先选择考试班级（至少1人）' }, { status: 400 });
-    status = nowMs >= new Date(row.start_at).getTime() ? 'active' : 'scheduled';
-  } else if (action === 'activate') {
-    status = 'active';
-  } else if (action === 'close') {
-    status = 'closed';
-  } else if (action === 'revert_draft') {
-    status = 'draft';
+    try {
+      return NextResponse.json({status:publishExam(r.user.userId,id)});
+    } catch (error) {
+      if(error instanceof DraftError)return NextResponse.json({error:error.message},{status:error.status});
+      return NextResponse.json({error:'发布未确认，请刷新后核对考试状态'}, {status:500});
+    }
   }
+  if (action!=='close' || !['scheduled','active','closed'].includes(row.status??''))
+    return NextResponse.json({error:'当前状态无法执行该操作'},{status:409});
+  const status='closed';
 
-  await db.update(exam).set({ status, updated_at: new Date().toISOString() }).where(eq(exam.id, id)).execute();
-
-  // 发布 → 站内通知开考提醒
-  if (action === 'publish') {
-    const enrolls = await db.select({ student_id: examEnroll.student_id }).from(examEnroll).where(eq(examEnroll.exam_id, id)).execute();
-    for (const enr of enrolls) {
-      await db.insert(notification).values({
-        user_id: enr.student_id, type: 'exam', title: `${row.title} 已发布`, content: `《${row.title}》开考时间：${row.start_at}，请准时参考。`,
-        link: '/student/exams',
-      }).execute();
+  db.update(exam).set({status,updated_at:new Date().toISOString()}).where(eq(exam.id,id)).run();
+  saveDb();
+  if (action==='close') {
+    const attempts=db.select().from(examAttempt).where(eq(examAttempt.exam_id,id)).all();
+    for(const attempt of attempts.filter(a=>a.status==='in_progress')) {
+      const result=await finalizeExamSubmission(attempt.id,'terminate',[]);
+      saveDb();
+      if(!result.submitted)return NextResponse.json({error:'已停止入场，部分答卷未提交，请重试结束操作'},{status:409});
     }
   }
 

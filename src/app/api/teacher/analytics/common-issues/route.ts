@@ -264,7 +264,7 @@ export async function GET(request: NextRequest) {
       aiGenerated = true;
     } else {
       try {
-        const client = await createAIClient();
+        const client = await createAIClient(undefined,{feature:'issues',actor:authUser,courseId});
         const result = await invokeStructured<{
           issues: Array<{ knowledgePointName: string; actionSuggestion: string }>;
           atRisk: Array<{ studentName: string; aiDiagnosis: string }>;

@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/storage/database/db';
+import { isLocale } from '@/i18n/catalog';
+import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { user as userTable, classInfo, course, gradingTask, errorBook } from '@/storage/database/shared/schema';
-import { eq, and, sql, inArray } from 'drizzle-orm';
+import { eq, and, sql, inArray, countDistinct } from 'drizzle-orm';
+import { studentCourseIds } from '@/lib/course-access';
+import { visibleErrors, visibleGrades } from '@/lib/visible-errors';
 
 /**
  * 个人中心账户信息
@@ -30,42 +33,26 @@ export async function GET(request: NextRequest) {
         .where(eq(classInfo.id, my.class_id)).limit(1).execute())[0]?.name || null;
 
       if (my.role === 'student') {
-        // 指导导师 = 本班课程所关联的授课教师（去重）
-        const courseIds = (await db.select({ id: course.id }).from(course)
-          .where(eq(course.class_id, my.class_id)).execute()).map((c) => c.id);
-        const teacherIds: number[] = [];
-        if (courseIds.length > 0) {
-          (await db.select({ teacher_id: course.teacher_id }).from(course)
-            .where(inArray(course.id, courseIds))
-            .execute())
-            .forEach((c) => { if (c.teacher_id) teacherIds.push(c.teacher_id); });
-        }
-        const uniqueTeacherIds = [...new Set(teacherIds)];
-        if (uniqueTeacherIds.length > 0) {
-          advisor = await db.select({ id: userTable.id, name: userTable.real_name, username: userTable.username })
-            .from(userTable)
-            .where(inArray(userTable.id, uniqueTeacherIds))
-            .execute();
-        }
+        advisor = db.selectDistinct({ id: userTable.id, name: userTable.real_name, username: userTable.username })
+          .from(course).innerJoin(userTable, eq(userTable.id, course.teacher_id))
+          .where(and(inArray(course.id, studentCourseIds(my.id)),
+            eq(userTable.role, 'teacher'), eq(userTable.is_active, true)))
+          .orderBy(userTable.id).all();
       }
     }
 
-    // 学生端学习摘要（真实数据）
     let stats = null;
     if (my.role === 'student') {
-      const studentId = my.id;
-      const completed = (await db.select({ count: sql<number>`count(*)` }).from(gradingTask)
-        .where(and(eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed'))).execute())[0]?.count || 0;
-      const errRows = await db.select({ review_status: errorBook.review_status }).from(errorBook)
-        .where(eq(errorBook.student_id, studentId)).execute();
-      const totalErrors = errRows.length;
-      const masteredErrors = errRows.filter((r) => r.review_status === 'mastered').length;
-      const grads = await db.select({ total_score: gradingTask.total_score, full_score: gradingTask.full_score })
-        .from(gradingTask)
-        .where(and(eq(gradingTask.student_id, studentId), eq(gradingTask.status, 'completed'))).execute();
-      const ts = grads.reduce((s, g) => s + (g.total_score || 0), 0);
-      const tf = grads.reduce((s, g) => s + (g.full_score || 0), 0);
-      const avgScore = tf > 0 ? Math.round((ts / tf) * 1000) / 10 : 0;
+      const {completed,earned,possible} = db.select({
+        completed: countDistinct(gradingTask.assignment_id),
+        earned: sql<number>`coalesce(sum(coalesce(${gradingTask.teacher_override_score}, ${gradingTask.total_score}, 0)), 0)`,
+        possible: sql<number>`coalesce(sum(${gradingTask.full_score}), 0)`,
+      }).from(gradingTask).where(and(eq(gradingTask.student_id, my.id), visibleGrades(my.id))).get()!;
+      const {totalErrors,masteredErrors} = db.select({
+        totalErrors: sql<number>`count(*)`,
+        masteredErrors: sql<number>`count(case when ${errorBook.review_status} = 'mastered' then 1 end)`,
+      }).from(errorBook).where(visibleErrors(my.id)).get()!;
+      const avgScore = possible > 0 ? Math.round((earned / possible) * 1000) / 10 : 0;
       stats = { completedAssignments: completed, totalErrors, masteredErrors, avgScore };
     }
 
@@ -78,6 +65,7 @@ export async function GET(request: NextRequest) {
           real_name: my.real_name,
           role: my.role,
           student_level: my.student_level,
+          ui_locale: my.ui_locale,
           avatar_url: my.avatar_url,
           created_at: my.created_at,
         },
@@ -100,7 +88,12 @@ export async function PATCH(request: NextRequest) {
     const db = getDb();
     const body = await request.json().catch(() => ({}));
 
+    if (!body || typeof body!=='object' || Array.isArray(body)) return NextResponse.json({error:'参数错误'},{status:400});
     const patch: Partial<typeof userTable.$inferSelect> = {};
+    if ('ui_locale' in body) {
+      if (!isLocale(body.ui_locale)) return NextResponse.json({error:'不支持的界面语言'},{status:400});
+      patch.ui_locale=body.ui_locale;
+    }
     if (typeof body.real_name === 'string') {
       const name = body.real_name.trim();
       if (name.length < 2 || name.length > 20) {
@@ -130,6 +123,7 @@ export async function PATCH(request: NextRequest) {
       .where(eq(userTable.id, authUser.userId))
       .execute();
 
+    saveDb();
     const updated = (await db.select().from(userTable).where(eq(userTable.id, authUser.userId)).limit(1).execute())[0];
     return NextResponse.json({
       success: true,
@@ -139,6 +133,7 @@ export async function PATCH(request: NextRequest) {
         real_name: updated.real_name,
         role: updated.role,
         student_level: updated.student_level,
+        ui_locale: updated.ui_locale,
         avatar_url: updated.avatar_url,
       },
     });

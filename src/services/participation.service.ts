@@ -6,7 +6,7 @@
  *
  * 评分口径（总分 100）：
  *   - 签到率 30%：区间内实际签到天数 / 应签到天数 = 区间日期数
- *   - 作业完成率 20%：已提交作业 / 布置给该班级的作业数
+ *   - 作业完成率 20%：已提交作业 / 该生所选任教课程的作业数
  *   - 阅读投入 25%：按累计阅读时长折算（每 60 分钟记 10 分，封顶 25 分）
  *   - 讨论贡献 15%：发帖数 + 回复数，每 1 次计 2 分，封顶 15 分
  *   - 错题复习 10%：错题已掌握(标记 mastered) / 错题总数，封顶 10 分
@@ -16,7 +16,9 @@
  *   - 权重集中在 WEIGHTS 常量，后续如需后台配置可扩展。
  */
 import { getDb } from '@/storage/database/db';
-import { eq, and, gte, lte, inArray } from 'drizzle-orm';
+import { studentCourseIds } from '@/lib/course-access';
+import { visibleErrors } from '@/lib/visible-errors';
+import { eq, and, gte, lte, inArray, countDistinct, count } from 'drizzle-orm';
 import { readingMinutesFromSeconds, readingScoreFromMinutes } from '@/lib/reading-score';
 import {
   signInRecord,
@@ -24,7 +26,8 @@ import {
   answer,
   assignment,
   course,
-  user,
+  learningMaterial,
+  knowledgePoint,
   errorBook,
   discussionPost,
   discussionReply,
@@ -64,7 +67,7 @@ const windowStart = () => {
   return d.toISOString().slice(0, 10);
 };
 
-export async function computeParticipationScore(studentId: number): Promise<ParticipationScore> {
+export async function computeParticipationScore(studentId: number, teacherId: number): Promise<ParticipationScore> {
   const db = getDb();
   const start = windowStart();
   const end = today();
@@ -80,53 +83,39 @@ export async function computeParticipationScore(studentId: number): Promise<Part
   const signinDays = signins.length;
   const signinRate = Math.min(100, Math.round((signinDays / WINDOW) * 100));
 
-  // 2) 作业完成率：布置给该学生所在班级的作业数 vs 该生在本班作业中已提交数
-  // 口径：学生班级(经 user.class_id) → 该班课程(course.class_id) → 布置的作业(assignment.course_id)
-  // 分子必须与分母同口径（只统计本班已发布/已关闭作业），避免换班/跨班提交虚增完成率
-  const myClassId = (await db.select({ class_id: user.class_id })
-    .from(user).where(eq(user.id, studentId)).execute())[0]?.class_id;
-  let assignedIds: number[] = [];
-  if (myClassId != null) {
-    const classCourseRows = await db.select({ id: course.id })
-      .from(course).where(eq(course.class_id, myClassId)).execute();
-    const classCourseIds = classCourseRows.map((c) => c.id);
-    if (classCourseIds.length > 0) {
-      const rows = await db.select({ id: assignment.id })
-        .from(assignment)
-        .where(and(
-          inArray(assignment.course_id, classCourseIds),
-          inArray(assignment.status, ['published', 'closed']),
-        )).execute();
-      assignedIds = rows.map((a) => a.id);
-    }
-  }
-  const assignedAll = assignedIds.length;
-  const answered = await db.select().from(answer)
-    .where(and(eq(answer.student_id, studentId), eq(answer.is_submitted, true)))
-    .execute();
-  const submittedSet = new Set(assignedIds.length > 0
-    ? answered.filter((a) => assignedIds.includes(a.assignment_id)).map((a) => a.assignment_id)
-    : []);
-  const submittedCount = Math.min(submittedSet.size, assignedAll || Number.MAX_SAFE_INTEGER);
+  // 2) 作业分子、分母与其余课程指标共用教师授课和学生选课的交集。
+  const courses = db.select({ id: course.id }).from(course)
+    .where(and(eq(course.teacher_id, teacherId), inArray(course.id, studentCourseIds(studentId))));
+  const { assignedAll, submittedCount } = db.select({
+    assignedAll: countDistinct(assignment.id),
+    submittedCount: countDistinct(answer.assignment_id),
+  }).from(assignment)
+    .leftJoin(answer, and(eq(answer.assignment_id, assignment.id),
+      eq(answer.student_id, studentId), eq(answer.is_submitted, true), eq(answer.returned, false)))
+    .where(and(eq(assignment.teacher_id, teacherId), inArray(assignment.course_id, courses),
+      inArray(assignment.status, ['published', 'closed']))).get()!;
   const homeworkRate = assignedAll > 0 ? Math.round((submittedCount / assignedAll) * 100) : 0;
 
   // 3) 阅读投入：累计分钟数 → 每 60 分钟 10 分，封顶 25（口径见 lib/reading-score）
-  const readingLogs = await db.select().from(learningBehaviorLog)
-    .where(eq(learningBehaviorLog.student_id, studentId))
-    .execute();
+  const readingLogs = db.select({ watch_duration: learningBehaviorLog.watch_duration }).from(learningBehaviorLog)
+    .innerJoin(learningMaterial, eq(learningMaterial.id, learningBehaviorLog.material_id))
+    .where(and(eq(learningBehaviorLog.student_id, studentId), eq(learningMaterial.teacher_id, teacherId),
+      inArray(learningMaterial.course_id, courses))).all();
   const readingMinutes = readingMinutesFromSeconds(readingLogs.reduce((s, r) => s + (r.watch_duration || 0), 0));
   const readingScore = readingScoreFromMinutes(readingMinutes);
 
   // 4) 讨论贡献：发帖数 + 回复数，每 1 次 2 分，封顶 15
-  const postCount = (await db.select().from(discussionPost)
-    .where(eq(discussionPost.author_id, studentId)).execute()).length;
-  const replyCount = (await db.select().from(discussionReply)
-    .where(eq(discussionReply.author_id, studentId)).execute()).length;
+  const postCount = db.select({ n: count() }).from(discussionPost)
+    .where(and(eq(discussionPost.author_id, studentId), inArray(discussionPost.course_id, courses))).get()!.n;
+  const replyCount = db.select({ n: count() }).from(discussionReply)
+    .innerJoin(discussionPost, eq(discussionPost.id, discussionReply.post_id))
+    .where(and(eq(discussionReply.author_id, studentId), inArray(discussionPost.course_id, courses))).get()!.n;
   const discussionContribution = Math.min(15, (postCount + replyCount) * 2);
 
   // 5) 错题复习：已掌握 / 总数，封顶 10
-  const myErrors = await db.select().from(errorBook)
-    .where(eq(errorBook.student_id, studentId)).execute();
+  const myErrors = db.select({ review_status: errorBook.review_status }).from(errorBook)
+    .innerJoin(knowledgePoint, eq(knowledgePoint.id, errorBook.knowledge_point_id))
+    .where(and(visibleErrors(studentId), inArray(knowledgePoint.course_id, courses))).all();
   const reviewRate = myErrors.length > 0
     ? Math.round((myErrors.filter((e) => e.review_status === 'mastered').length / myErrors.length) * 100)
     : 0;

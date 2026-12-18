@@ -1,0 +1,24 @@
+services:
+  app:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      TL_ENABLE_DEMO_LOGIN: "${TL_ENABLE_DEMO_LOGIN:-false}"
+      AI_PROVIDER: "${AI_PROVIDER:-}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+    volumes:
+      - database:/app/data
+      - uploads:/app/public/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+volumes:
+  database:
+  uploads:

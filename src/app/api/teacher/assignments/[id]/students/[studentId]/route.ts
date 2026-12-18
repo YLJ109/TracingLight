@@ -3,7 +3,7 @@ import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { eq, inArray, and } from 'drizzle-orm';
 import { assignment, question, knowledgePoint, answer, gradingTask, user, course } from '@/storage/database/shared/schema';
-import { isStudentInTeacherScope } from '@/lib/teacher-scope';
+import { canGradeRoster } from '@/lib/teacher-scope';
 
 export async function GET(
   request: NextRequest,
@@ -33,7 +33,7 @@ export async function GET(
       return NextResponse.json({ error: '无权访问该作业' }, { status: 403 });
     }
     // 学生必须在本人授课班级范围，防止越权查看他人班级学生作答详情
-    if (!await isStudentInTeacherScope(authUser.userId, studentIdNum)) {
+    if (!canGradeRoster(authUser.userId, assignmentId, [studentIdNum])) {
       return NextResponse.json({ error: '无权查看该学生' }, { status: 403 });
     }
 
@@ -68,7 +68,7 @@ export async function GET(
     const questionIds = (asgn.question_ids as number[]) || [];
 
     // Get questions
-    let questions: any[] = [];
+    let questions: (typeof question.$inferSelect)[] = [];
     if (questionIds.length > 0) {
       questions = await db.select().from(question)
         .where(inArray(question.id, questionIds))

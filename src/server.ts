@@ -1,10 +1,22 @@
+import 'dotenv/config';
+import { config } from 'dotenv';
 import { createServer } from 'http';
+import { randomBytes } from 'node:crypto';
 import { parse } from 'url';
 import { existsSync, createReadStream, statSync } from 'fs';
 import { relative, isAbsolute, resolve } from 'path';
 import next from 'next';
 import { initDb, isDbReady } from './storage/database/db';
 import { user } from './storage/database/shared/schema';
+import { startGradingJobs } from './modules/jobs/grading-jobs';
+
+// 独立的本机凭据只由服务端加载。显式设置 AI_PROVIDER 可隔离测试环境。
+if (!process.env.AI_PROVIDER && existsSync('.env.deepseek.local')) {
+  const loaded = config({ path: '.env.deepseek.local', quiet: true });
+  if (loaded.error || loaded.parsed?.AI_PROVIDER !== 'deepseek') {
+    throw new Error('请检查 .env.deepseek.local 的读取权限及 AI_PROVIDER 配置');
+  }
+}
 
 // Next 生产模式在启动时会快照 public 目录，之后新增到 public 的文件不会被静态服务识别（404）。
 // 因此对 /uploads/ 下的文件直接读磁盘静态返回，确保上传的头像等立即可访问，无需重启。
@@ -24,6 +36,8 @@ function servePublicFile(req: import('http').IncomingMessage, res: import('http'
   // 以及 Windows 盘符大小写等 startsWith 探测不到的绕过；未越界时 relative 结果不会以 .. 开头
   const rel = relative(PUBLIC_DIR, filePath);
   if (rel.startsWith('..') || isAbsolute(rel)) return false;
+  // Old assignment files occupied the uploads root. Public files now require a category.
+  if (/^uploads[\\/][^\\/]+$/i.test(rel)) return false;
   if (!existsSync(filePath) || statSync(filePath).isDirectory()) return false;
   const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
   res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
@@ -38,42 +52,9 @@ function servePublicFile(req: import('http').IncomingMessage, res: import('http'
 }
 
 function ensureJwtSecret(): void {
-  const DEFAULT_SECRETS = ['change_this_to_a_random_secret_string', 'your_secret_key', 'secret'];
-  if (process.env.JWT_SECRET && !DEFAULT_SECRETS.includes(process.env.JWT_SECRET)) return;
-  const crypto = require('crypto');
-  const fs = require('fs');
-  const path = require('path');
-  const randomSecret = crypto.randomBytes(32).toString('hex');
-  process.env.JWT_SECRET = randomSecret;
-  let persisted = false;
-  try {
-    const envPath = path.resolve(process.cwd(), '.env');
-    const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
-    if (/^JWT_SECRET=.*$/m.test(existing)) {
-      fs.writeFileSync(envPath, existing.replace(/^JWT_SECRET=.*$/m, 'JWT_SECRET=' + randomSecret));
-    } else {
-      fs.appendFileSync(envPath, '\nJWT_SECRET=' + randomSecret + '\n');
-    }
-    persisted = true;
-  } catch {
-    persisted = false;
-  }
-  // 外部托管部署（Coze 等）文件系统常为只读/临时：写 .env 会失败，重启即换新密钥，全部登录态失效。
-  if (!persisted) {
-    console.warn(
-      '\n' +
-      '============================================================\n' +
-      '⚠️  JWT_SECRET 为临时随机值，且无法写入 .env 持久化。\n' +
-      '   部署平台（如 Coze）重启时密钥将重新生成，导致所有用户登录态失效。\n' +
-      '   请在平台的「环境变量」中固定设置 JWT_SECRET（可用任意长随机字符串），\n' +
-      '   例如: JWT_SECRET=' + randomSecret + '\n' +
-      '============================================================\n',
-    );
-  } else {
-    console.warn(
-      '⚠️  JWT_SECRET 未设置或为示例默认值，已生成随机密钥并写入 .env 。\n' +
-      '    生产/答辩部署建议提前在 .env 中设置固定且随机的 JWT_SECRET。',
-    );
+  const secret = process.env.JWT_SECRET?.trim();
+  if (!secret || secret.length < 32 || secret === 'change_this_to_a_random_secret_string') {
+    throw new Error('JWT_SECRET 缺失或过短，请运行 setup.bat 或在 .env 设置至少 32 位随机密钥');
   }
 }
 
@@ -96,16 +77,20 @@ function checkCookieSecure(): void {
 }
 
 const dev = process.env.NODE_ENV !== 'production';
-const hostname = process.env.HOSTNAME || 'localhost';
-const port = parseInt(process.env.PORT || '5000', 10);
+const hostname = process.env.TL_HOST || '127.0.0.1';
+const port = Number(process.env.PORT || '5000');
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
+ensureJwtSecret();
+const file = process.env.DATABASE_PATH || './data/tracinglight.db';
+if (!existsSync(file) || !statSync(file).isFile() || statSync(file).size === 0) {
+  throw new Error('数据库缺失或为空，请检查 DATABASE_PATH 或运行 init-db.bat');
+}
 
 // Create Next.js app
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
 
 app.prepare().then(async () => {
-  // JWT 密钥检查：未设置或使用示例默认值时，自动生成随机密钥并持久化；无法持久化时给出醒目告警
-  ensureJwtSecret();
   // Cookie Secure 部署自检：生产且未显式配置 COOKIE_SECURE 时，提醒 HTTP 部署需设 false
   checkCookieSecure();
   console.log('Initializing database...');
@@ -113,6 +98,7 @@ app.prepare().then(async () => {
     const db = await initDb();
     const uc = (await db.select().from(user).execute()).length;
     console.log(`Database ready (${uc} users loaded).`);
+    startGradingJobs();
   } catch (err) {
     console.warn(
       '⚠️  数据库暂不可达，服务器仍将启动；数据相关功能将在数据库恢复后按需重试。',
@@ -120,16 +106,39 @@ app.prepare().then(async () => {
     );
   }
 
+  const expireCaptures = () => {
+    void import('./services/exam-captures').then(m=>m.cleanupExamCaptures())
+      .catch(()=>console.error('考试截图过期清理失败'));
+  };
+  expireCaptures();
+  setInterval(expireCaptures,15*60*1000).unref();
+
   const server = createServer(async (req, res) => {
     try {
       const parsedUrl = parse(req.url!, true);
       const pathname = parsedUrl.pathname || '/';
+      if (/^\/student\/exams\/\d+\/take\/?$/.test(pathname)) {
+        res.setHeader('X-Frame-Options','DENY');
+        res.setHeader('X-Content-Type-Options','nosniff');
+        res.setHeader('Referrer-Policy','no-referrer');
+        if (!dev) {
+          // Next 从请求 CSP 提取一次性 nonce，为本次动态页面的引导脚本授权。
+          const nonce = randomBytes(18).toString('base64');
+          const csp = `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'`;
+          req.headers['content-security-policy'] = csp;
+          res.setHeader('Content-Security-Policy',csp);
+        }
+      }
       // 静态优先：解决运行期新增到 public/ 的上传文件（头像等）404 问题
       if (pathname.startsWith('/uploads/') && servePublicFile(req, res, pathname)) return;
       // 启动时若 DB 未就绪，这里按需重试初始化（幂等且具重试语义）；
       // 失败仅忽略并交给具体接口自行报错，不阻塞登录页 / 静态资源。
       if (!isDbReady()) {
-        try { await initDb(); } catch { /* DB 仍未就绪，交由接口层处理 */ }
+        try { await initDb(); startGradingJobs(); } catch {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': '5' });
+          res.end(JSON.stringify({ error: '数据库暂不可用，请稍后重试' }));
+          return;
+        }
       }
       await handle(req, res, parsedUrl);
     } catch (err) {
@@ -146,7 +155,6 @@ app.prepare().then(async () => {
       console.error(`原因与处理：`);
       console.error(`  1) 若本系统已在运行：直接访问 http://localhost:${port} 即可，无需重复启动；`);
       console.error(`  2) 否则请先关闭占用 ${port} 端口的程序，再重新运行 start.bat；`);
-      console.error(`  3) 如仍冲突，可用  set PORT=5001  自定义端口后运行 start.bat。`);
       console.error(`====================================================\n`);
     } else {
       console.error('服务器启动失败：');
@@ -154,11 +162,21 @@ app.prepare().then(async () => {
     }
     process.exit(1);
   });
-  server.listen(port, () => {
-    console.log(
-      `> Server listening at http://${hostname}:${port} as ${
-        dev ? 'development' : process.env.NODE_ENV
-      }`,
-    );
+  server.listen(port, hostname, async () => {
+    const host = hostname === '0.0.0.0' ? '127.0.0.1' : hostname === '::' ? '::1' : hostname;
+    const url = 'http://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + port + '/';
+    console.log('Listening on ' + url);
+    if (dev || !['127.0.0.1', 'localhost', '::1'].includes(host)) return;
+    try {
+      const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      if (response.status !== 200 || !(await response.text()).includes('登录')) {
+        throw new Error('Unexpected login page, HTTP ' + response.status);
+      }
+      console.log('[OK] Login page HTTP 200. Open ' + url + ' and keep this window open.');
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause as NodeJS.ErrnoException | undefined : undefined;
+      console.error('[WARN] Login page check failed:', cause?.code ?? String(error));
+      console.error('If access is denied, run start.bat in a local Windows terminal. URL: ' + url);
+    }
   });
 });

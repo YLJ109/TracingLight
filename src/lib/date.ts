@@ -15,6 +15,31 @@ function toDate(input?: string | null | number): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/** Localize dates only at call sites that follow the interface language. */
+export function formatLocaleDate(input: string | null, locale: string, withTime = false): string {
+  const value = input === null ? null : normalizeSqliteTimestamp(input);
+  const date = toDate(value);
+  if (!date) return input ?? '';
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value ?? '');
+  if (locale === 'zh-CN' || locale === 'mn-Mong') {
+    // Chromium can resolve the traditional Mongolian tag to Cyrillic month names.
+    return dateOnly ? date.toISOString().slice(0, 10) : withTime ? formatDateTime(value) : formatDate(value);
+  }
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    ...(withTime && !dateOnly ? { timeStyle: 'short' } : {}),
+    // A schedule date without a time is a calendar date, regardless of the browser time zone.
+    ...(dateOnly ? { timeZone: 'UTC' } : {}),
+  }).format(date);
+}
+
+/** SQLite CURRENT_TIMESTAMP stores UTC without an explicit zone. */
+export function normalizeSqliteTimestamp(input: string): string {
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(input)
+    ? input.replace(' ', 'T') + 'Z'
+    : input;
+}
+
 /** `2026-08-10 08:00`（年月日 + 时分，最常用） */
 export function formatDateTime(input?: string | null | number): string {
   const d = toDate(input);

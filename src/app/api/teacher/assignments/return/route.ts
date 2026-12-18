@@ -3,7 +3,7 @@ import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { assignment, answer, errorBook, notification, gradingTask } from '@/storage/database/shared/schema';
 import { eq, and } from 'drizzle-orm';
-import { isAssignmentInTeacherScope, isStudentInTeacherScope } from '@/lib/teacher-scope';
+import { isAssignmentInTeacherScope, canGradeRoster } from '@/lib/teacher-scope';
 import { writeAudit } from '@/lib/audit';
 
 /**
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
     if (!await isAssignmentInTeacherScope(authUser.userId, Number(assignment_id))) {
       return NextResponse.json({ error: '无权操作该作业' }, { status: 403 });
     }
-    if (!await isStudentInTeacherScope(authUser.userId, Number(student_id))) {
+    if (!canGradeRoster(authUser.userId, Number(assignment_id), [Number(student_id)])) {
       return NextResponse.json({ error: '无权操作该学生' }, { status: 403 });
     }
 
@@ -52,6 +52,7 @@ export async function POST(request: NextRequest) {
     await db.update(answer)
       .set({
         returned: true,
+        release_pending: false,
         returned_at: now,
         return_comment: reason,
         is_submitted: false,

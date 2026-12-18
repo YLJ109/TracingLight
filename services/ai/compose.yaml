@@ -1,0 +1,45 @@
+name: tracinglight-ai
+
+x-ai: &ai
+  image: tracinglight-ai:local
+  build: .
+  environment:
+    AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN}
+    ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+    ZHIPU_MODEL: ${ZHIPU_MODEL:-glm-4-flash}
+    ZHIPU_BASE_URL: ${ZHIPU_BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
+    REDIS_URL: redis://redis:6379/0
+    AI_JOBS_PATH: /data/ai-jobs.db
+    AI_JOB_RETENTION_DAYS: ${AI_JOB_RETENTION_DAYS:-0}
+  volumes:
+    - jobs:/data
+  depends_on:
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+  api:
+    <<: *ai
+    ports:
+      - "127.0.0.1:58081:8000"
+  worker:
+    <<: *ai
+    env_file:
+      - path: ../../.env.deepseek.local
+        required: false
+    command: ["celery", "-A", "tracinglight_ai.runtime:app", "worker", "--concurrency=2", "--loglevel=INFO"]
+  dispatcher:
+    <<: *ai
+    command: ["python", "-m", "tracinglight_ai.runtime"]
+
+volumes:
+  jobs:

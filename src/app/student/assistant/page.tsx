@@ -1,63 +1,27 @@
 'use client';
 
+import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
+import { FeatureIcon } from '@/components/ui/feature-icon';
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { ConversationStarters } from '@/features/learning/conversation-starters';
+import { Button } from '@/components/ui/button';
+import Link from 'next/link';
+import { Sheet, SheetTitle, SheetTrigger, SheetContent } from '@/components/ui/sheet';
 import { useSearchParams } from 'next/navigation';
+import { readAssistantStream } from '@/lib/ai/assistant-stream';
 import { apiFetch } from '@/lib/api-fetch';
-import {
-  Send, Sparkles, User, Bot, Plus, MessageCircle,
-  Trash2, Pencil, Check, X, Eraser, Loader2, Paperclip, FileText, Copy,
-} from 'lucide-react';
-import AIMarkdown from '@/components/ai-markdown';
+import { ChevronLeft, History, SquarePen, Eraser, Loader2 } from 'lucide-react';
+import { AssistantComposer } from '@/features/learning/assistant-composer';
+import { Conversation, type Msg } from '@/features/learning/conversation';
+import { SessionList, type SessionItem } from '@/features/learning/session-list';
 import { toast } from 'sonner';
 
-interface Attach {
-  type: 'image' | 'file';
-  name: string;
-  size?: number;
-  dataUrl?: string; // 图片
-  text?: string; // 文本文件内容（仅发送时传）
-}
-interface Msg {
-  role: 'user' | 'assistant';
-  content: string;
-  attachments?: Attach[];
-}
-interface SessionItem {
-  id: number;
-  title: string;
-  updated_at?: string | null;
-  message_count?: number;
-}
-
-// 附件类型/大小白名单（前端主校验，后端仍有防护）
-const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
-const TEXT_EXT = ['txt', 'md', 'markdown', 'json', 'csv', 'log', 'yml', 'yaml', 'xml', 'sql', 'py', 'js', 'ts', 'jsx', 'tsx', 'java', 'c', 'cpp', 'h', 'hpp', 'css', 'html', 'htm', 'sh', 'bash', 'go', 'rs', 'php', 'rb', 'toml', 'ini'];
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const MAX_FILE_BYTES = 512 * 1024;
-const MAX_PENDING = 2;
-
-function extOf(name: string): string {
-  const s = name.split('.');
-  return s.length > 1 ? (s.pop() || '').toLowerCase() : '';
-}
-function readAsDataURL(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-function parseAttach(json: string): Attach | null {
-  try {
-    const a = JSON.parse(json);
-    if (a && (a.type === 'image' || a.type === 'file')) return a as Attach;
-    return null;
-  } catch { return null; }
-}
+import { MAX_PENDING,parseAttach,readAttachment,type Attach } from '@/features/learning/assistant-attachments';
 
 export default function AssistantPage() {
+  const uiText=useUiText();
   const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [retrieval, setRetrieval] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
@@ -66,16 +30,61 @@ export default function AssistantPage() {
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState('');
-  const [copiedId, setCopiedId] = useState<number | null>(null); // 已复制的消息下标（用于按钮瞬间反馈）
+  const drafts=useRef(new Map<number|null,string>());
+  const [messageError,setMessageError]=useState(false);
+  const changeDraft=(value:string)=>{
+    const text=value.slice(0,4000);
+    if(text)drafts.current.set(activeId,text);
+    else drafts.current.delete(activeId);
+    setInput(text);
+  };
   const [pending, setPending] = useState<Attach[]>([]);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef=useRef<HTMLTextAreaElement>(null);
+  const [sessionQuery,setSessionQuery]=useState('');
+  const [showHistory,setShowHistory]=useState(false);
+  const [historyError,setHistoryError]=useState(false);
+  const [receiving,setReceiving]=useState(false);
+  const [readingFiles,setReadingFiles]=useState(false);
+  const streamRef=useRef<AbortController|null>(null);
+  useEffect(()=>()=>streamRef.current?.abort(),[]);
   const fileRef = useRef<HTMLInputElement>(null);
   // 消息区自动滚动：发送/流式回显时滚到底部；用户上翻历史时暂停跟随
+  const viewportRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
   // 支持从其它功能带 ?q= 跳转：自动新建对话并提问
   const searchParams = useSearchParams();
   const autoAskRef = useRef<string | null>(null);
+
+  // 手机软键盘会缩小可视视口，部分浏览器还会平移页面。
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const panel = viewportRef.current;
+    const log = scrollRef.current;
+    if (!viewport || !panel || !log) return;
+    const mobile = window.matchMedia('(width < 48rem)');
+    const fit = () => {
+      if (!mobile.matches || viewport.scale !== 1) return;
+      panel.style.setProperty('--chat-height', viewport.height + 'px');
+      panel.style.setProperty('--chat-top', viewport.offsetTop + 'px');
+    };
+    const observer = new ResizeObserver(() => {
+      if (mobile.matches && nearBottomRef.current && log.querySelector('[role="log"]')?.childElementCount) {
+        log.scrollTop = log.scrollHeight;
+      }
+    });
+    observer.observe(log);
+    fit();
+    viewport.addEventListener('resize', fit);
+    viewport.addEventListener('scroll', fit);
+    mobile.addEventListener('change', fit);
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener('resize', fit);
+      viewport.removeEventListener('scroll', fit);
+      mobile.removeEventListener('change', fit);
+    };
+  }, []);
 
   const activeSession = sessions.find((s) => s.id === activeId) || null;
 
@@ -83,59 +92,83 @@ export default function AssistantPage() {
   // 竞态守卫：会话切换序号 + 当前会话 ID 快照，防止流式回复写入已切走的会话（串话）
   const sessionSeqRef = useRef(0);
   const activeIdRef = useRef<number | null>(null);
-  const switchSession = useCallback(async (id: number) => {
-    const seq = ++sessionSeqRef.current;
+  const sending = useRef(false);
+  const activate = useCallback((id: number | null) => {
+    streamRef.current?.abort();
+    setShowHistory(false);
+    setSessionQuery('');
+    sessionSeqRef.current++;
     activeIdRef.current = id;
     setActiveId(id);
+    setInput(drafts.current.get(id)??'');
+    setMessageError(false);
+    nearBottomRef.current=true;
+    setRetrieval(null);
+    setLoadingMsgs(false);
+    setMessages([]);
     setPending([]);
+  }, []);
+  const switchSession = useCallback(async (id: number) => {
+    activate(id);
+    const seq = sessionSeqRef.current;
     setLoadingMsgs(true);
     try {
       const res = await apiFetch(`/api/ai/assistant/session?id=${id}`);
       const d = await res.json();
       if (seq !== sessionSeqRef.current) return; // 过期响应丢弃
-      const raw: Array<{ role: string; content: string; attachment?: string | null }> = d.success ? d.data.messages : [];
+      if(!res.ok || !d.success || !Array.isArray(d.data?.messages)) throw new Error();
+      const raw: Array<{ role: string; content: string; attachment?: string | null }> = d.data.messages;
       setMessages(raw.map((m) => ({
         role: m.role as 'user' | 'assistant',
         content: m.content,
         attachments: m.attachment ? [parseAttach(m.attachment)].filter(Boolean) as Attach[] : undefined,
       })));
     } catch {
-      setMessages([]);
+      if (seq === sessionSeqRef.current) setMessageError(true);
     } finally {
-      setLoadingMsgs(false);
-      inputRef.current?.focus();
+      if (seq === sessionSeqRef.current) {
+        setLoadingMsgs(false);
+        if (window.matchMedia('(min-width: 48rem)').matches) inputRef.current?.focus();
+      }
     }
-  }, []);
+  }, [activate]);
 
   // 会话列表。selectId 传 number 时加载指定会话；传 false 时只加载列表，不自动选中（供 ?q= 自动提问兜底，避免抢占新会话）
   const loadSessions = useCallback(async (selectId?: number | false) => {
+    const seq = sessionSeqRef.current;
     setLoadingSessions(true);
+    setHistoryError(false);
     try {
       const res = await apiFetch('/api/ai/assistant');
       const d = await res.json();
-      const list: SessionItem[] = d.success ? d.data : [];
+      if(!res.ok || !d.success) throw new Error();
+      const list:SessionItem[]=d.data;
+      if (seq !== sessionSeqRef.current) {
+        setSessions(prev => [...prev, ...list.filter(s => !prev.some(existing => existing.id === s.id))]);
+        return;
+      }
       setSessions(list);
       if (selectId === false) {
-        // 不自动选中：等待 URL 自动提问创建新会话
-        if (!activeId) { setMessages([]); }
+        return;
       } else if (selectId != null) {
         await switchSession(selectId);
       } else if (list.length > 0) {
         await switchSession(list[0].id);
       } else {
         setMessages([]);
-        setActiveId(null);
+        activate(null);
       }
+    } catch {
+      if(seq===sessionSeqRef.current) setHistoryError(true);
     } finally {
       setLoadingSessions(false);
     }
-  }, [switchSession, activeId]);
+  }, [switchSession, activate]);
 
   useEffect(() => {
     const q = (searchParams.get('q') || '').trim();
-    loadSessions(q ? false : undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+    void loadSessions(q ? false : undefined);
+  }, [searchParams, loadSessions]);
 
   // 新消息 / 流式增量回显时自动下滑到底部；仅当用户停留在底部附近时跟随，避免打断上翻阅读
   useEffect(() => {
@@ -156,39 +189,42 @@ export default function AssistantPage() {
       if (d.success) {
         const s = d.data;
         setSessions((prev) => [{ id: s.id, title: s.title, updated_at: s.updated_at, message_count: 0 }, ...prev]);
-        setActiveId(s.id);
+        activate(s.id);
         setMessages([]);
-        inputRef.current?.focus();
-      }
-    } catch { /* 静默 */ }
+        if (window.matchMedia('(min-width: 48rem)').matches) inputRef.current?.focus();
+      } else toast.error(localMessage(d.error || '创建会话失败'));
+    } catch { toast.error(localMessage('无法创建会话，请重试')); }
   };
 
   // 删除会话
   const deleteSession = async (id: number) => {
     try {
-      await apiFetch(`/api/ai/assistant/session?id=${id}`, { method: 'DELETE' });
+      if(!window.confirm(localMessage('删除此对话及其中的全部消息？'))) return;
+      const response=await apiFetch('/api/ai/assistant/session?id='+id,{method:'DELETE'});
+      if(!response.ok || !(await response.json()).success) throw new Error();
+      drafts.current.delete(id);
       const rest = sessions.filter((s) => s.id !== id);
       setSessions(rest);
-      if (activeId === id) {
+      if (activeIdRef.current === id) {
         if (rest.length > 0) await switchSession(rest[0].id);
-        else { setActiveId(null); setMessages([]); }
+        else { activate(null); }
       }
-    } catch { /* 静默 */ }
+    } catch { toast.error(localMessage('删除失败，请刷新后重试')); }
   };
 
   // 清空当前对话（保留会话）
   const clearActive = async () => {
-    if (!activeId) return;
+    if (!activeId || loading || !window.confirm(localMessage('清空当前对话的全部消息？'))) return;
     try {
-      await apiFetch('/api/ai/assistant/session', {
+      const response=await apiFetch('/api/ai/assistant/session', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: activeId, action: 'clear' }),
       });
-      setMessages([]);
-      setPending([]);
+      if(!response.ok || !(await response.json()).success) throw new Error();
+      if (activeIdRef.current === activeId) activate(activeId);
       setSessions((prev) => prev.map((s) => s.id === activeId ? { ...s, message_count: 0 } : s));
-    } catch { /* 静默 */ }
+    } catch { toast.error(localMessage('清空失败，请刷新后重试')); }
   };
 
   // 重命名
@@ -197,21 +233,25 @@ export default function AssistantPage() {
     const title = editTitle.trim();
     if (!title) { setEditingId(null); return; }
     try {
-      await apiFetch('/api/ai/assistant/session', {
+      const response=await apiFetch('/api/ai/assistant/session', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: editingId, action: 'rename', title }),
       });
+      if(!response.ok || !(await response.json()).success) throw new Error();
       setSessions((prev) => prev.map((s) => s.id === editingId ? { ...s, title } : s));
-    } catch { /* 静默 */ }
+    } catch { toast.error(localMessage('重命名失败，请重试')); return; }
     setEditingId(null);
   };
 
   // 发送（流式 + 自动降级）。initSid 用于外部已建好新会话时显式指定，避免复用旧的激活会话
   const send = async (text: string, initSid?: number) => {
-    const attachments = pending.slice();
-    if (loading) return;
+    const attachments = initSid ? [] : pending.slice();
+    if (loading || readingFiles || sending.current || (!initSid && (loadingMsgs || messageError))) return;
     if (!text.trim() && attachments.length === 0) return;
+    sending.current = true;
+    setLoading(true);
+    const seq = sessionSeqRef.current;
     // 若无激活会话，先新建一个
     let sid = initSid ?? activeId;
     if (sid == null) {
@@ -223,21 +263,28 @@ export default function AssistantPage() {
         if (d.success) {
           sid = d.data.id;
           setSessions((prev) => [{ id: sid!, title: d.data.title || '新的对话', updated_at: d.data.updated_at, message_count: 0 }, ...prev]);
-          setActiveId(sid);
+          if (seq === sessionSeqRef.current) activate(sid);
         }
-      } catch { /* 降级由后端自动建 */ }
+      } catch { /* Report creation failure below. */ }
+      if (!sid || activeIdRef.current !== sid) {
+        if (!sid) toast.error(localMessage('创建会话失败，请重试'));
+        sending.current = false;
+        setLoading(false);
+        return;
+      }
     }
 
     setMessages((prev) => [...prev, { role: 'user', content: text.trim(), attachments }]);
+    drafts.current.delete(activeIdRef.current);
+    if(!initSid) drafts.current.delete(activeId);
     setInput('');
     setPending([]);
-    setLoading(true);
 
     setMessages((prev) => [...prev, { role: 'assistant', content: '' }]);
     // 流式写入作用域标记：仅当仍停留在发起会话时才更新界面
-    const sendScopeId = activeIdRef.current;
+    const sendScopeId = sessionSeqRef.current;
     const updateLast = (delta: string) => {
-      if (activeIdRef.current !== sendScopeId) return; // 已切走会话，丢弃流式增量
+      if (sessionSeqRef.current !== sendScopeId) return; // 已切走会话，丢弃流式增量
       setMessages((prev) => {
         const next = [...prev];
         next[next.length - 1] = { role: 'assistant', content: next[next.length - 1].content + delta };
@@ -245,7 +292,7 @@ export default function AssistantPage() {
       });
     };
     const setLast = (content: string) => {
-      if (activeIdRef.current !== sendScopeId) return;
+      if (sessionSeqRef.current !== sendScopeId) return;
       setMessages((prev) => {
         const next = [...prev];
         next[next.length - 1] = { role: 'assistant', content };
@@ -253,8 +300,12 @@ export default function AssistantPage() {
       });
     };
 
+    const controller=new AbortController();
+    streamRef.current=controller;
+    setReceiving(true);
     try {
       const res = await apiFetch('/api/ai/assistant/stream', {
+        signal:controller.signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -263,10 +314,17 @@ export default function AssistantPage() {
           attachments: attachments.map((a) => ({ type: a.type, name: a.name, size: a.size, dataUrl: a.dataUrl, text: a.text })),
         }),
       });
+      if (sessionSeqRef.current === sendScopeId) setRetrieval(res.headers.get('X-Course-Retrieval'));
       const ctype = res.headers.get('content-type') || '';
-      if (!res.ok || !ctype.includes('text/event-stream')) {
+      if (!res.ok && ![404,405].includes(res.status)) {
+        const failure = await res.json().catch(() => null);
+        setLast(failure?.error || '请求失败，请稍后重试');
+        return;
+      }
+      if (!res.ok) {
         // 降级：回退非流式接口
         const fallback = await apiFetch('/api/ai/assistant', {
+          signal:controller.signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -275,47 +333,24 @@ export default function AssistantPage() {
             attachments: attachments.map((a) => ({ type: a.type, name: a.name, size: a.size, dataUrl: a.dataUrl, text: a.text })),
           }),
         });
+        if (sessionSeqRef.current === sendScopeId) setRetrieval(fallback.headers.get('X-Course-Retrieval'));
         const data = await fallback.json();
         if (data.success) {
           setLast(data.data.reply);
           if (data.data.session_id) {
             const fid = data.data.session_id;
             setSessions((prev) => prev.some((s) => s.id === fid) ? prev : [{ id: fid, title: text.trim().slice(0, 20), updated_at: null, message_count: 0 }, ...prev]);
-            setActiveId(fid);
+            if (sessionSeqRef.current === sendScopeId && fid !== sid) void switchSession(fid);
           }
         } else if (data.code === 'AI_NOT_CONFIGURED') {
-          toast.error(data.error, { duration: 8000 });
+          toast.error(localMessage(data.error), { duration: 8000 });
           setLast(data.error);
         } else {
           setLast('抱歉，出了点问题：' + (data.error || '请稍后重试'));
         }
       } else {
-        const reader = res.body?.getReader();
-        if (!reader) throw new Error('no stream');
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let streamError: string | null = null;
-        let gotDelta = false;
-        let newSid: number | null = null;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() || '';
-          for (const frame of frames) {
-            const line = frame.trim();
-            if (!line.startsWith('data: ')) continue;
-            try {
-              const evt = JSON.parse(line.slice(6));
-              if (evt.delta) { gotDelta = true; updateLast(evt.delta); }
-              if (evt.session_id) newSid = evt.session_id;
-              if (evt.error) streamError = evt.error;
-            } catch { /* 坏帧跳过 */ }
-          }
-        }
-        if (newSid != null) setActiveId(newSid);
+        if (!ctype.includes('text/event-stream') || !res.body) throw new Error('Unexpected response');
+        const { sessionId: newSid, error: streamError, gotDelta } = await readAssistantStream(res.body, updateLast);
         // 会话标题（自动摘要）与计数刷新
         if (gotDelta) {
           setSessions((prev) => prev.map((s) =>
@@ -324,14 +359,17 @@ export default function AssistantPage() {
               : s
           ));
         }
-        if (streamError && !gotDelta) setLast('抱歉，出了点问题：' + streamError);
+        if(controller.signal.aborted) updateLast('\n\n> 已停止接收回复');
+        else if (streamError && !gotDelta) setLast(streamError);
         else if (streamError) updateLast('\n\n> 回复中断，以上为已生成部分');
       }
     } catch {
-      setLast('网络错误，请稍后重试');
+      setLast(controller.signal.aborted?'已停止接收回复':'网络错误，请稍后重试');
     } finally {
+      if(streamRef.current===controller){streamRef.current=null;setReceiving(false);}
+      sending.current = false;
       setLoading(false);
-      inputRef.current?.focus();
+      if (window.matchMedia('(min-width: 48rem)').matches) inputRef.current?.focus();
     }
   };
 
@@ -341,20 +379,24 @@ export default function AssistantPage() {
     const q = (searchParams.get('q') || '').trim();
     if (!q || autoAskRef.current === q) return;
     autoAskRef.current = q;
+    const origin = sessionSeqRef.current;
     (async () => {
       try {
         const res = await apiFetch('/api/ai/assistant/session', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
         });
         const d = await res.json();
-        if (!d.success) return;
+        if (origin!==sessionSeqRef.current) return;
+        if (!d.success) throw new Error();
         const nsid: number = d.data.id;
         setSessions((prev) => [{ id: nsid, title: d.data.title || q.slice(0, 20), updated_at: d.data.updated_at, message_count: 0 }, ...prev]);
-        setActiveId(nsid);
+        activate(nsid);
         setMessages([]);
         setPending([]);
         send(q, nsid);
-      } catch { /* 静默 */ }
+      } catch {
+        if(origin===sessionSeqRef.current){setInput(q);toast.error(localMessage('未能创建会话，请重试'));}
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -362,140 +404,66 @@ export default function AssistantPage() {
   // ===== 附件上传 =====
   const handleAttach = async (files: FileList | null) => {
     if (!files) return;
-    if (loading) return;
+    if (loading || readingFiles) return;
+    const seq=sessionSeqRef.current;
+    setReadingFiles(true);
     const picked = Array.from(files);
+    let available=MAX_PENDING-pending.length;
     for (const f of picked) {
-      if (pending.length >= MAX_PENDING) { toast.error(`每轮最多上传 ${MAX_PENDING} 个附件`); break; }
-      const ext = extOf(f.name);
+      if (seq!==sessionSeqRef.current) break;
+      if (available<=0) { toast.error(localMessage(`每轮最多上传 ${MAX_PENDING} 个附件`)); break; }
       try {
-        if (IMAGE_EXT.includes(ext)) {
-          if (f.size > MAX_IMAGE_BYTES) { toast.error(`${f.name} 超过 3MB，请压缩后重试`); continue; }
-          const dataUrl = await readAsDataURL(f);
-          setPending((prev) => [...prev, { type: 'image', name: f.name, size: f.size, dataUrl }]);
-        } else if (TEXT_EXT.includes(ext) || f.type.startsWith('text/')) {
-          if (f.size > MAX_FILE_BYTES) { toast.error(`${f.name} 超过 500KB，仅支持文本类文件`); continue; }
-          const text = await f.text();
-          setPending((prev) => [...prev, { type: 'file', name: f.name, size: f.size, text }]);
-        } else {
-          toast.error(`不支持 ${ext || '该'} 格式，可上传图片或文本类文件`);
-        }
-      } catch {
-        toast.error(`读取 ${f.name} 失败，请重试`);
+        const attachment=await readAttachment(f);
+        if(seq!==sessionSeqRef.current) break;
+        available--;
+        setPending(prev=>[...prev,attachment]);
+      } catch(error) {
+        if(seq===sessionSeqRef.current) toast.error(localMessage(error instanceof Error?error.message:'读取失败，请重试'));
       }
     }
     if (fileRef.current) fileRef.current.value = '';
+    setReadingFiles(false);
   };
   const removePending = (idx: number) => setPending((prev) => prev.filter((_, i) => i !== idx));
-  const formatSize = (n?: number): string => {
-    if (n == null) return '';
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-    return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  };
 
-  // ===== 会话侧栏（桌面侧栏 / 移动端横向滚动条） =====
-  const sessionList = (
-    <>
-      <button
-        onClick={createSession}
-        className="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-violet-600 text-white text-sm font-medium hover:opacity-90 transition-opacity shrink-0"
-      >
-        <Plus className="w-4 h-4" /> 新对话
-      </button>
-      <div className="flex-1 overflow-y-auto space-y-1 min-h-0 lg:mt-3">
-        {loadingSessions && <p className="text-xs text-slate-400 p-2">加载中...</p>}
-        {!loadingSessions && sessions.length === 0 && (
-          <p className="text-xs text-slate-400 p-2">暂无历史对话</p>
-        )}
-        {sessions.map((s) => (
-          <div
-            key={s.id}
-            onClick={() => { if (editingId !== s.id) switchSession(s.id); }}
-            className={`group flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer text-sm transition-colors ${
-              s.id === activeId
-                ? 'bg-violet-100 text-violet-800 font-medium'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            {editingId === s.id ? (
-              <>
-                <input
-                  autoFocus
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') setEditingId(null); }}
-                  className="flex-1 min-w-0 text-sm border-b border-violet-400 bg-transparent outline-none"
-                  onClick={(e) => e.stopPropagation()}
-                />
-                <button onClick={(e) => { e.stopPropagation(); saveRename(); }} className="text-green-600"><Check className="w-3.5 h-3.5" /></button>
-                <button onClick={(e) => { e.stopPropagation(); setEditingId(null); }} className="text-slate-400"><X className="w-3.5 h-3.5" /></button>
-              </>
-            ) : (
-              <>
-                <MessageCircle className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                <span className="flex-1 truncate">{s.title || '新的对话'}</span>
-                <span className="hidden lg:flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button
-                    onClick={(e) => { e.stopPropagation(); setEditingId(s.id); setEditTitle(s.title || ''); }}
-                    className="p-1 rounded hover:bg-slate-200 text-slate-500"
-                    title="重命名"
-                  ><Pencil className="w-3.5 h-3.5" /></button>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}
-                    className="p-1 rounded hover:bg-red-100 text-slate-500 hover:text-red-600"
-                    title="删除"
-                  ><Trash2 className="w-3.5 h-3.5" /></button>
-                </span>
-                <button
-                  onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}
-                  className="lg:hidden p-1 rounded text-slate-400"
-                  title="删除"
-                ><Trash2 className="w-3.5 h-3.5" /></button>
-              </>
-            )}
-          </div>
-        ))}
-      </div>
-      <p className="hidden lg:block text-[10px] text-slate-400 px-3 pt-2">带记忆：同一对话上下文连续 · 支持上传图片 / 文件</p>
-    </>
-  );
+  const sessionList = <SessionList {...{sessions,activeId,loading,loadingSessions,historyError,sessionQuery,setSessionQuery,
+    editingId,setEditingId,editTitle,setEditTitle,createSession,loadSessions,saveRename,switchSession,deleteSession}}/>;
 
   return (
-    <div className="flex gap-4 h-[calc(100vh-9rem)]">
+    <div ref={viewportRef} className="flex h-full overflow-hidden bg-card md:min-h-[26rem] md:rounded-xl md:border md:shadow-xs max-md:fixed max-md:inset-x-0 max-md:top-[var(--chat-top,0px)] max-md:h-[var(--chat-height,100dvh)] max-md:pt-[env(safe-area-inset-top)]">
       {/* 左侧会话栏（桌面） */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-white border border-border rounded-2xl p-3">
+      <aside className="hidden w-56 shrink-0 flex-col border-r bg-muted/35 p-3 lg:flex xl:w-64 xl:p-4">
         {sessionList}
       </aside>
 
       {/* 右侧聊天区 */}
-      <div className="flex-1 flex flex-col min-w-0 bg-white border border-border rounded-2xl">
-        {/* 移动端会话横滚条 */}
-        <div className="lg:hidden flex items-center gap-2 overflow-x-auto px-3 py-2 border-b border-border bg-slate-50 rounded-t-2xl">
-          <button onClick={createSession} className="shrink-0 w-8 h-8 rounded-full bg-violet-600 text-white flex items-center justify-center"><Plus className="w-4 h-4" /></button>
-          {sessions.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => switchSession(s.id)}
-              className={`shrink-0 px-3 py-1.5 rounded-full text-xs whitespace-nowrap ${s.id === activeId ? 'bg-violet-600 text-white' : 'bg-white border border-border text-slate-600'}`}
-            >{s.title || '新的对话'}</button>
-          ))}
-        </div>
-
-        {/* 当前会话标题栏 */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-          <div className="flex items-center gap-2 min-w-0">
-            <Sparkles className="w-4 h-4 text-violet-600 shrink-0" />
-            <span className="text-sm font-medium truncate">{activeSession?.title || '新的对话'}</span>
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="relative flex min-h-14 shrink-0 items-center px-2 py-1.5 md:gap-2 md:border-b md:px-4">
+          <Link href="/student/learn" aria-label={uiText("返回学习首页")} className="grid size-11 place-items-center rounded-full active:bg-muted md:hidden"><ChevronLeft className="size-6"/></Link>
+          <Sheet open={showHistory} onOpenChange={setShowHistory}>
+            <SheetTrigger asChild>
+              <Button className="size-11 lg:hidden" size="icon" variant="ghost" aria-label={uiText("历史对话")} title={uiText("历史对话")}><History className="size-5"/></Button>
+            </SheetTrigger>
+            <SheetContent side="left" aria-describedby={undefined} className="w-[min(88vw,22rem)] gap-1 bg-card p-4 pt-[max(1rem,env(safe-area-inset-top))]">
+              <SheetTitle className="mb-4"><UiLabel>历史对话</UiLabel></SheetTitle>{sessionList}
+            </SheetContent>
+          </Sheet>
+          <FeatureIcon name="ai" className="hidden size-7 shrink-0 md:block"/>
+          <div className="min-w-0 flex-1 max-md:absolute max-md:inset-x-24 max-md:text-center">
+            <h2 className="truncate text-base font-semibold md:text-sm" title={activeSession?.title}>
+              <span className="md:hidden">{activeSession?.title && activeSession.title!=='新的对话' ? activeSession.title : '溯光 AI'}</span>
+              <span className="hidden md:inline">{activeSession?.title || <UiLabel>新的对话</UiLabel>}</span>
+            </h2>
+            {retrieval==='hybrid' && <p className="text-xs text-primary"><UiLabel>混合检索</UiLabel></p>}
+            {retrieval==='keyword' && <p className="text-xs text-muted-foreground" title={uiText("本次未使用语义向量")}><UiLabel>关键词检索</UiLabel></p>}
           </div>
-          <button
-            onClick={clearActive}
-            disabled={!activeId || messages.length === 0}
-            className="flex items-center gap-1 text-xs text-slate-500 hover:text-red-600 disabled:opacity-40 transition-colors"
-            title="清空当前对话"
-          >
-            <Eraser className="w-3.5 h-3.5" /> 清空对话
-          </button>
-        </div>
+          <Button className="ms-auto size-11 lg:hidden" size="icon" variant="ghost" aria-label={uiText("新对话")} title={uiText("新对话")}
+            onClick={createSession} disabled={loading}><SquarePen className="size-5"/></Button>
+          {activeId && messages.length>0 && <Button aria-label={uiText("清空对话")} title={uiText("清空当前对话")} variant="ghost"
+            className="text-muted-foreground hover:text-destructive max-md:size-11" disabled={loading} onClick={clearActive}>
+            <Eraser/><span className="hidden md:inline"><UiLabel>清空对话</UiLabel></span>
+          </Button>}
+        </header>
 
         {/* 消息区 */}
         <div
@@ -504,136 +472,24 @@ export default function AssistantPage() {
             const el = scrollRef.current;
             if (el) nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
           }}
-          className="flex-1 overflow-y-auto p-4 space-y-4"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-2 md:p-5"
         >
           {loadingMsgs && (
-            <div className="text-center py-8"><Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-400" /></div>
+            <div className="text-center py-8"><Loader2 className="w-5 h-5 animate-spin mx-auto text-muted-foreground" /></div>
           )}
-          {!loadingMsgs && messages.length === 0 && (
-            <div className="text-center py-16">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center mx-auto mb-4">
-                <Bot className="w-8 h-8 text-white" />
-              </div>
-              <h3 className="text-lg font-semibold text-slate-700">AI 学习助手</h3>
-              <p className="text-sm text-slate-400 mt-2 max-w-sm mx-auto">
-                支持多轮记忆对话。可以问知识点、要代码示例、要公式推导；还可以上传图片或文本文件（代码/文档）一起理解——回答支持数学公式、代码高亮与流程图。
-              </p>
-            </div>
+          {messageError && activeId && <div role="alert" className="space-y-3 py-8 text-center text-sm">
+            <p><UiLabel>会话加载失败</UiLabel></p><Button variant="outline" onClick={()=>switchSession(activeId)}><UiLabel>重新加载消息</UiLabel></Button>
+          </div>}
+          {!messageError && !loadingMsgs && messages.length === 0 && (
+            <ConversationStarters onSelect={text=>{
+              changeDraft(input?input+'\n'+text:text);
+              inputRef.current?.focus({preventScroll:true});
+            }}/>
           )}
-          {messages.map((m, i) => (
-            <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              {m.role === 'assistant' && (
-                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center shrink-0">
-                  <Bot className="w-4 h-4 text-white" />
-                </div>
-              )}
-              <div
-                className={`max-w-[85%] sm:max-w-[80%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
-                  m.role === 'user'
-                    ? 'bg-violet-600 text-white rounded-tr-sm whitespace-pre-wrap'
-                    : 'bg-slate-50 border border-border text-foreground rounded-tl-sm min-w-0'
-                }`}
-              >
-                {m.role === 'user' ? (
-                  <div className="space-y-2">
-                    {m.attachments && m.attachments.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {m.attachments.map((a, ai) => a.type === 'image' && a.dataUrl ? (
-                          <img key={ai} src={a.dataUrl} alt={a.name} className="max-h-40 max-w-[55vw] rounded-lg object-contain bg-white/10" />
-                        ) : (
-                          <div key={ai} className="flex items-center gap-1.5 text-xs bg-white/20 rounded-lg px-2 py-1 max-w-full">
-                            <FileText className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">{a.name}</span>
-                            {formatSize(a.size) && <span className="opacity-70 shrink-0">{formatSize(a.size)}</span>}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {m.content && <div className="whitespace-pre-wrap break-words">{m.content}</div>}
-                  </div>
-                ) : (
-                  <AIMarkdown content={m.content} />
-                )}
-              </div>
-              {m.role === 'assistant' && (
-                <button
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(m.content);
-                      setCopiedId(i);
-                      setTimeout(() => setCopiedId((c) => (c === i ? null : c)), 1600);
-                    } catch {
-                      toast.error('复制失败');
-                    }
-                  }}
-                  title="复制回答"
-                  className={`self-start mt-1 shrink-0 p-1.5 rounded-md transition-colors ${copiedId === i ? 'bg-teal-50 text-teal-600' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'}`}
-                >
-                  {copiedId === i ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                </button>
-              )}
-              {m.role === 'user' && (
-                <div className="w-8 h-8 rounded-full bg-violet-100 flex items-center justify-center shrink-0">
-                  <User className="w-4 h-4 text-violet-600" />
-                </div>
-              )}
-            </div>
-          ))}
+          <Conversation key={activeId} messages={messages}/>
         </div>
-
-        {/* 输入区 */}
-        <div className="p-3 border-t border-border">
-          {/* 待发送附件 chips */}
-          {pending.length > 0 && (
-            <div className="flex flex-wrap gap-2 mb-2">
-              {pending.map((a, i) => (
-                <span key={i} className="flex items-center gap-2 rounded-lg bg-slate-100 border border-border pl-1.5 pr-1 py-1 text-xs text-slate-700 max-w-[200px]">
-                  {a.type === 'image' && a.dataUrl ? (
-                    <img src={a.dataUrl} alt={a.name} className="w-7 h-7 rounded object-cover bg-slate-200 shrink-0" />
-                  ) : (
-                    <span className="w-7 h-7 rounded flex items-center justify-center bg-slate-200 text-slate-500 shrink-0"><FileText className="w-3.5 h-3.5" /></span>
-                  )}
-                  <span className="truncate shrink">{a.name}</span>
-                  <button onClick={() => removePending(i)} className="shrink-0 p-0.5 rounded-full hover:bg-slate-200 text-slate-400 hover:text-slate-600" aria-label="移除附件"><X className="w-3 h-3" /></button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="flex gap-2">
-            <input
-              ref={fileRef}
-              type="file"
-              multiple
-              accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.json,.csv,.log,.yml,.yaml,.xml,.sql,.py,.js,.ts,.jsx,.tsx,.java,.c,.cpp,.h,.hpp,.css,.html,.htm,.sh,.bash,.go,.rs,.php,.rb,.toml,.ini"
-              className="hidden"
-              onChange={(e) => handleAttach(e.target.files)}
-            />
-            <button
-              onClick={() => fileRef.current?.click()}
-              disabled={loading || pending.length >= MAX_PENDING}
-              className="shrink-0 w-10 rounded-xl border border-border text-slate-400 hover:text-violet-600 hover:border-violet-300 disabled:opacity-40 flex items-center justify-center transition-colors"
-              title="上传图片或文本文件"
-            >
-              <Paperclip className="w-4 h-4" />
-            </button>
-            <input
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) send(input); }}
-              placeholder="输入你的问题，Enter 发送（可同时发送图片/文件）..."
-              className="flex-1 px-4 py-2.5 rounded-xl border border-border text-sm outline-none focus:ring-2 focus:ring-violet-300 bg-white"
-              disabled={loading}
-            />
-            <button
-              onClick={() => send(input)}
-              disabled={loading || (!input.trim() && pending.length === 0)}
-              className="px-4 rounded-xl bg-violet-600 text-white disabled:opacity-40 flex items-center"
-            >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
+        <AssistantComposer {...{inputRef,fileRef,loading,readingFiles,receiving,input,pending,send,handleAttach,removePending}}
+          disabled={loadingMsgs||messageError} setInput={changeDraft} stop={()=>streamRef.current?.abort()}/>
       </div>
     </div>
   );

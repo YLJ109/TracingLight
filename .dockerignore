@@ -1,0 +1,14 @@
+.git
+.github
+.env*
+.idea
+.next
+.venv
+node_modules
+data
+public/uploads
+desktop/bin
+desktop/release
+docs/screenshots
+*.tsbuildinfo
+site

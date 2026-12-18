@@ -1,9 +1,12 @@
+import { assignmentPhase } from '@/lib/assignment-stats';
+import { rosterStats } from '@/services/assignment-roster';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
-import { eq, inArray, and } from 'drizzle-orm';
-import { assignment, question, knowledgePoint, answer, gradingTask, user, course } from '@/storage/database/shared/schema';
-import { getTeacherClassIds } from '@/lib/teacher-scope';
+import { eq, inArray } from 'drizzle-orm';
+import { hasPendingRelease } from '@/lib/visible-errors';
+import { assignment, question, knowledgePoint, course } from '@/storage/database/shared/schema';
+
 
 // GET /api/teacher/assignments/[id]/questions - 获取作业包含的题目详情+学生提交情况
 export async function GET(
@@ -31,10 +34,10 @@ export async function GET(
     if (asgn.teacher_id !== authUser.userId) {
       return NextResponse.json({ error: '无权访问该作业' }, { status: 403 });
     }
-    const myClassIds = await getTeacherClassIds(authUser.userId);
+
 
     // 获取关联的课程名称
-    const courseRow = (await db.select({ id: assignment.course_id, name: course.name })
+    const courseRow = (await db.select({ id: assignment.course_id, name: course.name, classId: course.class_id })
       .from(assignment)
       .innerJoin(course, eq(assignment.course_id, course.id))
       .where(eq(assignment.id, assignmentId))
@@ -42,16 +45,16 @@ export async function GET(
 
     const assignmentWithCourse = {
       ...asgn,
+      grades_published:!!asgn.grades_published && !hasPendingRelease(assignmentId),
       course: courseRow ? { name: courseRow.name } : null,
     };
 
     // 获取题目详情
     const questionIds: number[] = (asgn.question_ids as number[]) || [];
-    let questions: any[] = [];
+    let questions: (typeof question.$inferSelect)[] = [];
     if (questionIds.length > 0) {
       questions = await db.select().from(question)
         .where(inArray(question.id, questionIds))
-        .orderBy(question.id)
         .execute();
     }
 
@@ -65,128 +68,34 @@ export async function GET(
         .execute();
       kps.forEach((kp) => kpMap.set(kp.id, kp.name));
     }
-    const questionsWithKp = questions.map((q) => ({
+    const byId = new Map(questions.map(q => [q.id, q]));
+    const questionsWithKp = questionIds.map(id => byId.get(Number(id))).filter(q => q !== undefined).map((q) => ({
       ...q,
       knowledge_point: kpMap.has(q.knowledge_point_id)
         ? { name: kpMap.get(q.knowledge_point_id) }
         : null,
     }));
 
-    // 获取提交统计
-    const submittedCountRows = await db.select({ id: answer.id })
-      .from(answer)
-      .where(and(
-        eq(answer.assignment_id, assignmentId),
-        eq(answer.is_submitted, true),
-      ))
-      .execute();
-    const submittedCount = submittedCountRows.length;
+    const stats = await rosterStats(authUser.userId, asgn.course_id, assignmentId, questionIds);
+    const submissions = stats.map(s => ({
+      student_id: s.studentId, real_name: s.studentName, student_level: s.studentLevel,
+      is_submitted: s.submittedCount > 0, total_score: s.status === 'completed' ? s.totalScore : null,
+      graded_count: s.completedCount, total_questions: s.totalQuestions,
+    }));
 
-    // 获取批改统计（status=completed 才算已批；退回/重批旧行 superseded 不计入；按 question 去重）
-    const gradedCountRows = await db.select({ id: gradingTask.id, question_id: gradingTask.question_id })
-      .from(gradingTask)
-      .where(and(
-        eq(gradingTask.assignment_id, assignmentId),
-        eq(gradingTask.status, 'completed'),
-      ))
-      .execute();
-    const gradedCount = new Set(gradedCountRows.map((r) => r.question_id)).size;
-
-    // 获取平均分（优先覆盖分；按 question 去重取最新）
-    const scores = await db.select({
-      question_id: gradingTask.question_id,
-      total_score: gradingTask.total_score,
-      teacher_override_score: gradingTask.teacher_override_score,
-      completed_at: gradingTask.completed_at,
-    })
-      .from(gradingTask)
-      .where(and(
-        eq(gradingTask.assignment_id, assignmentId),
-        eq(gradingTask.status, 'completed'),
-      ))
-      .execute();
-    const latestScoresMap = new Map<number, typeof scores[number]>();
-    for (const s of scores) {
-      const prev = latestScoresMap.get(s.question_id);
-      if (!prev || (s.completed_at || '') >= (prev.completed_at || '')) latestScoresMap.set(s.question_id, s);
-    }
-    const latestScores = [...latestScoresMap.values()];
-
-    const avgScore = latestScores.length > 0
-      ? latestScores.reduce((sum, g) => sum + (g.teacher_override_score ?? (g.total_score || 0)), 0) / latestScores.length
-      : 0;
-
-    // 学生集合：仅本人授课班级的学生
-    const allStudents = myClassIds.length > 0
-      ? await db.select({
-          id: user.id,
-          real_name: user.real_name,
-          student_level: user.student_level,
-        }).from(user)
-          .where(and(
-            eq(user.role, 'student'),
-            eq(user.is_active, true),
-            inArray(user.class_id, myClassIds)
-          ))
-          .execute()
-      : [];
-
-    // Get all answers for this assignment
-    const allAnswers = await db.select({
-      student_id: answer.student_id,
-      is_submitted: answer.is_submitted,
-    }).from(answer)
-      .where(eq(answer.assignment_id, assignmentId))
-      .execute();
-
-    // Get all gradings for this assignment（仅 completed，避免退回旧行重复计入）
-    const allGradings = await db.select({
-      id: gradingTask.id,
-      student_id: gradingTask.student_id,
-      question_id: gradingTask.question_id,
-      total_score: gradingTask.total_score,
-      teacher_override_score: gradingTask.teacher_override_score,
-      completed_at: gradingTask.completed_at,
-      status: gradingTask.status,
-    }).from(gradingTask)
-      .where(and(
-        eq(gradingTask.assignment_id, assignmentId),
-        eq(gradingTask.status, 'completed'),
-      ))
-      .execute();
-
-    const submissions = allStudents.map((student) => {
-      const studentAnswers = allAnswers.filter((a) => a.student_id === student.id);
-      const studentGradings = allGradings.filter((g) => g.student_id === student.id);
-      // 按 question 去重取最新一条
-      const gradingsByQ = new Map<number, typeof allGradings[number]>();
-      for (const g of studentGradings) {
-        const prev = gradingsByQ.get(g.question_id);
-        if (!prev || (g.completed_at || '') >= (prev.completed_at || '')) gradingsByQ.set(g.question_id, g);
-      }
-      const latest = [...gradingsByQ.values()];
-      const totalScore = latest.reduce((sum, g) => sum + (g.teacher_override_score ?? (g.total_score || 0)), 0);
-
-      return {
-        student_id: student.id,
-        real_name: student.real_name,
-        student_level: student.student_level,
-        is_submitted: studentAnswers.length > 0 && studentAnswers.some((a) => a.is_submitted),
-        total_score: totalScore,
-        graded_count: latest.length,
-        total_questions: questionIds.length,
-      };
-    });
-
+    const submitted = submissions.filter(s => s.is_submitted);
+    const completed = submitted.filter(s => s.total_questions > 0 && s.graded_count === s.total_questions);
+    const avgScore = completed.reduce((sum, s) => sum + (s.total_score ?? 0), 0) / (completed.length || 1);
     return NextResponse.json({
       success: true,
       data: {
         ...assignmentWithCourse,
+        phase: assignmentPhase(asgn),
         questions: questionsWithKp,
         submissions,
         stats: {
-          submitted_count: submittedCount,
-          graded_count: gradedCount,
+          submitted_count: submitted.length,
+          graded_count: completed.length,
           avg_score: Math.round(avgScore * 10) / 10,
         },
       },

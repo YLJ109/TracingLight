@@ -5,12 +5,11 @@ dist
 .git/*
 __pycache__/
 *.pyc
-.venv/*
+.venv/
 *.o
 *.a
 /vendor
 *.egg-info/
-/.env
 .env
 .cozeproj/reduction
 
@@ -52,6 +51,7 @@ output.log
 *.log
 *.log.*
 logs/
+!src/**/logs/
 
 # 视频文件
 *.mp4
@@ -84,7 +84,6 @@ logs/
 *.xls
 *.ppt
 *.pptx
-*.xlsx
 *.csv
 
 # Preview files
@@ -93,14 +92,11 @@ logs/
 # CodeGraph index
 .codegraph
 # Dependencies
-node_modules/
 .pnp
 .pnp.js
 # Production build
-dist/
 build/
 out/
-.next/
 .rsbuild/
 # Testing
 coverage/
@@ -109,6 +105,8 @@ coverage/
 # Environment variables
 .env.bak*
 .env.local
+.env.ai.local
+.env.deepseek.local
 .env.development.local
 .env.test.local
 .env.production.local
@@ -120,8 +118,6 @@ lerna-debug.log*
 # Runtime data
 # 运行时上传的头像/资源（接口会在运行时自动重建目录）
 public/uploads/
-# 数据库备份（pg_dump，勿提交）
-backups/
 pids
 *.pid
 *.seed
@@ -129,8 +125,6 @@ pids
 # Diagnostic reports
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Cache
-.cache/
-.parcel-cache/
 .eslintcache
 .stylelintcache
 .yarn/cache
@@ -176,6 +170,8 @@ data/
 playwright-report/
 test-results/
 blob-report/
-
-# PPT QA 渲染预览（build.js 可用 render.py 重新生成）
-scripts/ppt-tools/qa/slide-*.png
+/package-lock.json
+/_tmp_*
+*.bak-*
+/.claude/settings.local.json
+/services/embedding/model.local

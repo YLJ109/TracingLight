@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
 import { mkdir, writeFile } from 'fs/promises';
-import { resolve, join, extname } from 'path';
+import { dirname, extname } from 'path';
+import { assignmentAttachmentFile, attachmentPathPrefix } from '@/lib/assignment-attachments';
 import { requireAuth } from '@/lib/server-auth';
 
 /**
@@ -9,7 +10,7 @@ import { requireAuth } from '@/lib/server-auth';
  * - 仅学生角色可上传
  * - 单文件 ≤20MB，每请求 ≤5 个文件
  * - 仅允许白名单扩展名（docx/xlsx/pptx/pdf/zip/图片/文本/代码等）
- * - 文件写入 public/uploads/（server.ts 已流式静态托管 /uploads/*），随机文件名保留原扩展名
+ * - 文件存放在私有目录，下载经身份与归属校验
  */
 const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20MB
 const MAX_FILES = 5;
@@ -53,9 +54,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `每次最多上传 ${MAX_FILES} 个文件` }, { status: 400 });
     }
 
-    const uploadDir = resolve(process.cwd(), 'public', 'uploads');
-    await mkdir(uploadDir, { recursive: true });
-
     const saved: Array<{ name: string; path: string; size: number; mime: string }> = [];
     for (const file of uploads) {
       const originalName = String(file.name || '');
@@ -73,12 +71,15 @@ export async function POST(request: NextRequest) {
           { status: 415 }
         );
       }
-      const randomName = `${Date.now()}-${randomBytes(8).toString('hex')}${ext}`;
+      const randomName = `${user.userId}-${randomBytes(16).toString('hex')}${ext}`;
+      const destination = assignmentAttachmentFile(randomName);
+      if (!destination) throw new Error('Invalid attachment ID');
+      await mkdir(dirname(destination), { recursive: true });
       const buf = Buffer.from(await file.arrayBuffer());
-      await writeFile(join(uploadDir, randomName), buf);
+      await writeFile(destination, buf, { flag: 'wx' });
       saved.push({
         name: originalName,
-        path: `uploads/${randomName}`,
+        path: attachmentPathPrefix + randomName,
         size: file.size,
         mime: file.type || 'application/octet-stream',
       });

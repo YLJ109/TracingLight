@@ -79,7 +79,7 @@ const AIMarkdown = memo(function AIMarkdown({ content }: { content: string }) {
   if (!content || !content.trim()) return null;
 
   return (
-    <div className="ai-md text-sm leading-relaxed text-slate-800 min-w-0">
+    <div className="ai-md min-w-0 text-[15px] leading-[1.75] text-foreground">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[
@@ -117,7 +117,7 @@ const AIMarkdown = memo(function AIMarkdown({ content }: { content: string }) {
           },
           a({ href, children }) {
             return (
-              <a href={href} target="_blank" rel="noopener noreferrer" className="text-violet-600 underline">
+              <a href={href} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline decoration-primary/40 underline-offset-4">
                 {children}
               </a>
             );
@@ -129,29 +129,31 @@ const AIMarkdown = memo(function AIMarkdown({ content }: { content: string }) {
 
       <style jsx global>{`
         .ai-md h1, .ai-md h2, .ai-md h3, .ai-md h4 {
-          font-weight: 700; color: #1e293b; margin: 0.9em 0 0.4em; line-height: 1.35;
+          font-weight: 700; color: var(--foreground); margin: 1.1em 0 0.35em; line-height: 1.4;
         }
         .ai-md h1 { font-size: 1.25em; } .ai-md h2 { font-size: 1.15em; } .ai-md h3 { font-size: 1.05em; }
-        .ai-md p { margin: 0.5em 0; }
-        .ai-md ul, .ai-md ol { margin: 0.5em 0; padding-left: 1.4em; }
+        .ai-md p { margin: 0.65em 0; }
+        .ai-md ul, .ai-md ol { margin: 0.65em 0; padding-inline-start: 1.35em; }
         .ai-md ul { list-style: disc; } .ai-md ol { list-style: decimal; }
         .ai-md li { margin: 0.25em 0; }
         .ai-md blockquote {
-          border-left: 3px solid #a78bfa; background: #f8f7ff; margin: 0.6em 0;
-          padding: 0.5em 0.9em; border-radius: 0 8px 8px 0; color: #4c1d95;
+          border-inline-start: 3px solid var(--primary); background: var(--accent); margin: 0.75em 0;
+          padding: 0.5em 0.85em; border-radius: 8px; color: var(--accent-foreground);
         }
-        .ai-md th, .ai-md td { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: left; }
-        .ai-md th { background: #f8fafc; font-weight: 600; }
+        .ai-md th, .ai-md td { border: 1px solid var(--border); padding: 6px 10px; text-align: start; }
+        .ai-md th { background: var(--accent); font-weight: 600; }
         .ai-md code:not(.hljs) {
-          background: #f1f5f9; color: #7c3aed; padding: 0.15em 0.4em; border-radius: 4px; font-size: 0.9em;
+          background: var(--accent); color: var(--accent-foreground); padding: 0.15em 0.4em; border-radius: 4px; font-size: 0.9em;
         }
         .ai-md-pre {
-          background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
-          padding: 12px 14px; overflow-x: auto; margin: 0.6em 0; line-height: 1.55;
+          background: var(--background); border: 1px solid var(--border); border-radius: 12px;
+          padding: 12px 14px; overflow-x: auto; margin: 0.75em 0; line-height: 1.55;
         }
-        .ai-md-pre code { background: transparent; padding: 0; color: #334155; font-size: 0.86em; white-space: pre; }
-        .ai-md hr { border: none; border-top: 1px solid #e2e8f0; margin: 1em 0; }
-        .ai-md strong { font-weight: 700; color: #0f172a; }
+        .ai-md-pre code { background: transparent; padding: 0; color: var(--foreground); font-size: 0.86em; white-space: pre; }
+        .ai-md hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
+        .ai-md strong { font-weight: 700; color: var(--foreground); }
+        .ai-md > :first-child, .ai-md blockquote > :first-child { margin-block-start: 0; }
+        .ai-md > :last-child, .ai-md blockquote > :last-child { margin-block-end: 0; }
         /* KaTeX 移动端一致：公式块可横向滚动，避免撑破气泡 */
         .ai-md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
         .ai-md .katex { font-size: 1.05em; }

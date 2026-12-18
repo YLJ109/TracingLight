@@ -1,3 +1,4 @@
+import { canAccessCourse, courseStudentIds, studentCourseIds } from '@/lib/course-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
@@ -48,14 +49,14 @@ export async function GET(request: NextRequest) {
     // ── 分支：仅取「我收到的互评」（指定作业）──
     if (assignmentIdParam && mine) {
       const assignmentId = parseInt(assignmentIdParam);
-      const rows = await db.select().from(peerReview)
-        .where(and(eq(peerReview.assignment_id, assignmentId), eq(peerReview.reviewee_id, me)))
-        .orderBy(desc(peerReview.created_at)).execute();
       const asgnRows = await db.select().from(assignment)
         .where(eq(assignment.id, assignmentId)).limit(1).execute();
       const asgn = asgnRows[0] || null;
-      if (!asgn) return NextResponse.json({ success: true, data: [] });
-      const config = parsePeerConfig(asgn.peer_review);
+      if (!asgn || !await canAccessCourse(authUser,asgn.course_id)) return NextResponse.json({ success: true, data: [] });
+      const rows = db.select().from(peerReview)
+        .where(and(eq(peerReview.assignment_id, assignmentId), eq(peerReview.reviewee_id, me),
+          inArray(peerReview.reviewer_id, courseStudentIds(asgn.course_id))))
+        .orderBy(desc(peerReview.created_at)).all();
       const reveal = isPeerRevealName(asgn.peer_review);
 
       // 评阅人姓名（盲评时仅用化名标签）
@@ -70,7 +71,7 @@ export async function GET(request: NextRequest) {
       const qMap = new Map<number, { content: string; question_type: string; answer: string | null }>();
       if (qIds.length) {
         const qs = await db.select({ id: question.id, content: question.content, question_type: question.question_type, answer: question.answer })
-          .from(question).where(inArray(question.id, qIds)).execute();
+          .from(question).where(and(inArray(question.id, qIds), eq(question.course_id, asgn.course_id))).execute();
         qs.forEach((q) => qMap.set(q.id, { content: q.content, question_type: q.question_type, answer: q.answer }));
       }
       const sortedReviewers = [...reviewerIds].sort((a, b) => a - b);
@@ -90,7 +91,7 @@ export async function GET(request: NextRequest) {
     // ── 分支：返回「我需互评」的作业与待办 ──
     if (!authUser.classId) return NextResponse.json({ success: true, data: [] });
     const classId = authUser.classId;
-    const courseRows = await db.select({ id: course.id }).from(course).where(eq(course.class_id, classId)).execute();
+    const courseRows = await db.select({ id: course.id }).from(course).where(inArray(course.id,studentCourseIds(me))).execute();
     const courseIds = courseRows.map((c) => c.id);
     if (courseIds.length === 0) return NextResponse.json({ success: true, data: [] });
 
@@ -104,7 +105,7 @@ export async function GET(request: NextRequest) {
     {
       const rows = await db.select({ assignment_id: answer.assignment_id })
         .from(answer)
-        .where(and(eq(answer.student_id, me), eq(answer.is_submitted, true)))
+        .where(and(eq(answer.student_id, me), eq(answer.is_submitted, true), eq(answer.returned, false)))
         .groupBy(answer.assignment_id).execute();
       rows.forEach((r) => mySubmitted.add(r.assignment_id));
     }
@@ -142,7 +143,7 @@ export async function GET(request: NextRequest) {
 
       const qIds = (asgn.question_ids as number[]) || [];
       const qs = qIds.length
-        ? await db.select().from(question).where(inArray(question.id, qIds)).execute()
+        ? await db.select().from(question).where(and(inArray(question.id, qIds), eq(question.course_id, asgn.course_id))).execute()
         : [];
       const subjectiveQs = qs.filter((q) => !isObjectiveType(q.question_type));
 
@@ -155,7 +156,7 @@ export async function GET(request: NextRequest) {
       // 已提交同学（同班、已交该作业）
       const submittedRows = await db.select({ student_id: answer.student_id })
         .from(answer)
-        .where(and(eq(answer.assignment_id, assignmentIdForReview), eq(answer.is_submitted, true)))
+        .where(and(eq(answer.assignment_id, assignmentIdForReview), inArray(answer.student_id,courseStudentIds(asgn.course_id)),eq(answer.is_submitted, true), eq(answer.returned, false)))
         .groupBy(answer.student_id).execute();
       const submittedStudentIds = submittedRows.map((r) => r.student_id);
 
@@ -164,7 +165,8 @@ export async function GET(request: NextRequest) {
         student_id: answer.student_id, question_id: answer.question_id, student_answer: answer.student_answer,
       })
         .from(answer)
-        .where(and(eq(answer.assignment_id, assignmentIdForReview), inArray(answer.question_id, subjectiveQs.map((q) => q.id))))
+        .where(and(eq(answer.assignment_id, assignmentIdForReview), inArray(answer.student_id, submittedStudentIds),
+          eq(answer.is_submitted, true), eq(answer.returned, false), inArray(answer.question_id, subjectiveQs.map((q) => q.id))))
         .execute();
       const answerByQ = new Map<string, string | null>();
       answerRows.forEach((r) => answerByQ.set(`${r.student_id}:${r.question_id}`, r.student_answer));
@@ -263,15 +265,23 @@ export async function POST(request: NextRequest) {
       .where(eq(course.id, asgn.course_id)).execute())[0];
     const revieweeRows = await db.select()
       .from(user)
-      .where(and(eq(user.id, revieweeId), eq(user.role, 'student')))
+      .where(and(eq(user.id, revieweeId),inArray(user.id,courseStudentIds(asgn.course_id)),eq(user.role, 'student')))
       .limit(1).execute();
     const reviewee = revieweeRows[0] || null;
-    if (!reviewee || courseInfo?.class_id == null || reviewee.class_id !== courseInfo.class_id) {
+    if (!await canAccessCourse(authUser,asgn.course_id) || !reviewee || courseInfo?.class_id == null || reviewee.class_id !== courseInfo.class_id) {
       return NextResponse.json({ error: '被评同学不在本班范围内' }, { status: 403 });
     }
 
+    const reviewerSubmitted = db.select({id:answer.id}).from(answer)
+      .where(and(eq(answer.assignment_id,assignmentId), eq(answer.student_id,reviewerId),
+        eq(answer.is_submitted,true), eq(answer.returned,false))).get();
+    if (!reviewerSubmitted) return NextResponse.json({ error: '请先提交这份作业' }, { status: 403 });
+    if (!Array.isArray(asgn.question_ids) || !asgn.question_ids.includes(questionId)) {
+      return NextResponse.json({ error: '题目不属于本次作业' }, { status: 400 });
+    }
+
     // 题目分值（用于校验互评分数范围）
-    const qRows = await db.select().from(question).where(eq(question.id, questionId)).limit(1).execute();
+    const qRows = await db.select().from(question).where(and(eq(question.id, questionId), eq(question.course_id, asgn.course_id))).limit(1).execute();
     const q = qRows[0] || null;
     if (!q) return NextResponse.json({ error: '题目不存在' }, { status: 404 });
     if (isObjectiveType(q.question_type)) {
@@ -290,7 +300,7 @@ export async function POST(request: NextRequest) {
         eq(answer.assignment_id, assignmentId),
         eq(answer.question_id, questionId),
         eq(answer.student_id, revieweeId),
-        eq(answer.is_submitted, true),
+        eq(answer.is_submitted, true), eq(answer.returned, false),
       ))
       .execute())[0];
     if (!hasAnswer) return NextResponse.json({ error: '该同学尚未作答此题' }, { status: 400 });

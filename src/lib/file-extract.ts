@@ -1,5 +1,6 @@
 import { readFile } from 'fs/promises';
-import { resolve, extname } from 'path';
+import { extname } from 'path';
+import { assignmentAttachmentFile, assignmentAttachmentOwner, attachmentPathPrefix } from './assignment-attachments';
 
 /**
  * 附件题（实验题）文档文本提取 —— 轻量、尽力而为、永不抛错
@@ -17,22 +18,16 @@ const TEXT_EXTENSIONS = new Set([
   '.sh', '.php', '.go', '.rs', '.rb', '.css', '.yaml', '.yml',
 ]);
 
-const UPLOAD_ROOT = resolve(process.cwd(), 'public', 'uploads');
-
 /** 单文件提取文本的上限（避免超大文件/超长文本撑爆提示词） */
 const PER_FILE_LIMIT = 30000;
 
-/** 将学生提交路径（uploads/<name>）解析为磁盘绝对路径，防空穿越 */
-function resolveUploadPath(rawPath: string): string | null {
-  if (!rawPath || typeof rawPath !== 'string') return null;
-  const name = rawPath.split('/').pop()?.trim();
-  if (!name || name === '.' || name === '..') return null;
-  const abs = resolve(UPLOAD_ROOT, name);
-  if (!abs.startsWith(UPLOAD_ROOT)) return null;
-  return abs;
+function resolveUploadPath(rawPath: string, studentId: number | undefined): string | null {
+  if (!studentId || !rawPath.startsWith(attachmentPathPrefix)) return null;
+  const name = rawPath.slice(attachmentPathPrefix.length);
+  return assignmentAttachmentOwner(name) === studentId ? assignmentAttachmentFile(name) : null;
 }
 
-export async function extractFilesText(files: Array<{ path?: string }>): Promise<string> {
+export async function extractFilesText(files: Array<{ path?: string }>, studentId?: number): Promise<string> {
   const parts: string[] = [];
   for (const f of files || []) {
     const rawPath = String(f?.path || '');
@@ -40,7 +35,7 @@ export async function extractFilesText(files: Array<{ path?: string }>): Promise
     const ext = extname(name).toLowerCase();
     if (TEXT_EXTENSIONS.has(ext)) {
       try {
-        const abs = resolveUploadPath(rawPath);
+        const abs = resolveUploadPath(rawPath, studentId);
         if (!abs) throw new Error('非法路径');
         const buf = await readFile(abs);
         parts.push(`\n【${name}】\n${buf.toString('utf8').slice(0, PER_FILE_LIMIT)}`);
@@ -53,7 +48,7 @@ export async function extractFilesText(files: Array<{ path?: string }>): Promise
     // 二进制类：PDF 尽力解析，其余返回提示
     if (ext === '.pdf') {
       try {
-        const abs = resolveUploadPath(rawPath);
+        const abs = resolveUploadPath(rawPath, studentId);
         if (!abs) throw new Error('非法路径');
         // 动态引入避免在生产打包时被树摇/打包原生依赖；仅当依赖存在时启用
         const pdfModule: unknown = await import('pdf-parse');

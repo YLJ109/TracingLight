@@ -1,0 +1,262 @@
+/* ALKATIP Basma web faces as listed by UyghurCommunity/uyghur-fonts.
+   Prefer the installed faces. Restrict font requests to Arabic glyphs. */
+@font-face {
+  font-family: 'ALKATIP Basma';
+  src: local('ALKATIP Basma'), local('ALKATIPBasma'), local('ALKATIP Tor'),
+    url('https://db.onlinewebfonts.com/t/3c16518f40da2fc2901f37666c0556a7.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+@font-face {
+  font-family: 'ALKATIP Basma';
+  src: local('ALKATIP Basma Bold'), local('ALKATIPBasma-Bold'), local('ALKATIP Tor Tom'),
+    url('https://db.onlinewebfonts.com/t/7675459f51597b38938916f2253af895.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+/* Google Fonts OFL 1.1. Full WOFF2 conversions retain shaping and variation tables.
+   https://github.com/google/fonts/tree/main/ofl/notosansarabic (2.012)
+   https://github.com/google/fonts/tree/main/ofl/notoseriftibetan (2.103)
+   https://github.com/google/fonts/tree/main/ofl/notosansmongolian (3.103)
+   Distribution licenses are alongside the fonts in public/fonts. */
+@font-face {
+  font-family: 'Noto Sans Arabic';
+  src: url('/fonts/noto-arabic.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+@font-face {
+  font-family: 'Noto Serif Tibetan';
+  src: url('/fonts/noto-tibetan.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0F00-0FFF;
+}
+
+@font-face {
+  font-family: 'Noto Sans Mongolian';
+  src: url('/fonts/noto-mongolian.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+1800-18AF, U+202F, U+2048-2049, U+11660-1167F;
+}
+
+/* Scripts can also appear in the language picker and mixed-language messages. */
+:root {
+  --multilingual: Inter, 'Noto Sans Arabic', 'Noto Serif Tibetan', 'Noto Sans Mongolian',
+    'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+html body, [data-locale-switcher], [lang]:is(:lang(ug), :lang(bo), :lang(mn-Mong)) {
+  font-family: var(--multilingual);
+}
+
+html:lang(ko) body, [lang='ko'] {
+  font-family: Inter, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', var(--multilingual);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* Let localized labels use additional lines without shrinking their hit targets. */
+html:not(:lang(zh)) :is(h1, h2, h3, h4, dt, [data-slot='card-title'], [data-slot='dialog-title'], [data-slot='alert-dialog-title']) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+html:not(:lang(zh)) :is([data-slot='tabs-list'], [data-slot='dialog-footer'], [data-slot='alert-dialog-footer']) {
+  max-width: 100%;
+  height: auto;
+  flex-wrap: wrap;
+}
+
+html:not(:lang(zh)) :is([data-slot='dialog-content'], [data-slot='alert-dialog-content'], [data-slot='card-header']) > * {
+  min-width: 0;
+}
+
+html:not(:lang(zh)) :is([data-slot='dialog-description'], [data-slot='card-description'], .page-surface nav.grid > a) {
+  overflow-wrap: anywhere;
+}
+
+html:not(:lang(zh)) .page-surface nav.grid > a.flex-col { text-align: center; }
+
+html:not(:lang(zh)) section:has(> img[src*='study-banner']) {
+  /* Leave space beside the character even for multi-line labels. */
+  aspect-ratio: auto;
+  min-height: 50cqw;
+  padding-block: 1rem;
+}
+
+html:not(:lang(zh)) section:has(> img[src*='study-banner']) > div > section {
+  width: 48%;
+  overflow-wrap: anywhere;
+}
+
+html:not(:lang(zh)) section > img[src*='study-banner'] { object-position: 78% center; }
+
+html:not(:lang(zh)) :is([data-slot='tabs-trigger'], [data-slot='button']:not([data-size^='icon']), [data-slot='dialog-footer'] button, [data-slot='alert-dialog-footer'] button) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 2.25rem;
+  max-width: 100%;
+}
+
+html:not(:lang(zh)) [data-slot='tabs-trigger'] {
+  flex-basis: auto;
+  min-height: 1.875rem;
+}
+
+html:not(:lang(zh)) [aria-labelledby='login-heading'] > [role='group'] > button {
+  min-width: 0;
+  padding-inline: 0.25rem;
+  height: auto;
+  min-height: 2.75rem;
+  overflow-wrap: anywhere;
+}
+
+html:not(:lang(zh)) [aria-labelledby='login-heading'] button[type='submit'] { min-height: 3rem; }
+
+html:not(:lang(zh)) .app-shell > aside nav a {
+  gap: 2px;
+  padding: 2px 4px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+html:not(:lang(zh)) .app-shell > aside nav a > span:first-of-type {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+html:not(:lang(zh)) .app-shell > nav > div > a > span:last-child {
+  max-width: 100%;
+  font-size: clamp(0.6875rem, 2.9vw, 0.75rem);
+  text-align: center;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 48rem) {
+  html:not(:lang(zh)) .app-shell > main > header > div:first-child > :is(a:has(+ .lucide-chevron-right), .lucide-chevron-right) {
+    display: none;
+  }
+
+  html:not(:lang(zh)) .app-shell > main > header > div:first-child > span.truncate {
+    white-space: normal;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  html:not(:lang(zh)) .app-shell > nav > div {
+    height: auto;
+    min-height: 4rem;
+    padding-block: 0.25rem;
+  }
+
+  html:not(:lang(zh)) .app-shell > main > header > a > span > span > span.truncate {
+    font-size: 0.9375rem;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  html:not(:lang(zh)) .app-shell > main > header:has(> a) {
+    height: auto;
+    min-height: 4.75rem;
+    padding-block: 0.375rem;
+  }
+}
+
+@media (width < 30rem) {
+  html:not(:lang(zh)) [aria-labelledby='login-heading'] > [role='group'] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 1.25rem;
+  }
+
+  html:not(:lang(zh)) [aria-labelledby='login-heading'] > [role='group'] > button {
+    border-radius: 1rem;
+  }
+}
+
+/* Stacks and joining forms need natural spacing, including inside tight titles. */
+html:is(:lang(ug), :lang(mn-Mong), :lang(bo)) :is(h1, h2, h3, h4, button, a, label, [class*='tracking-']):not(:is(#captcha, #captcha + button)) {
+  letter-spacing: normal;
+}
+
+html:lang(bo) :is(h1, h2, h3, h4, p, dt, label, button, a, [data-slot='card-title'], [data-slot='dialog-description'], .text-sm, .text-xs),
+html:lang(bo) .app-shell > nav > div > a > span:last-child,
+html:lang(bo) .app-shell > aside nav a {
+  line-height: 1.8;
+}
+
+/* Keep the same navigation and control order in every language.
+   Resolve paragraph direction from the text, including mixed-script input. */
+html:lang(ug) :is(p, h1, h2, h3, h4, label, button, a, span, li, td, th):not(:has(> *)),
+html:lang(ug) :is(textarea, input:not([type]), input[type='text'], input[type='search'], [contenteditable='true']):not(.font-mono, #username, #captcha) {
+  unicode-bidi: plaintext;
+}
+
+html:lang(ug) :is(textarea, input:not([type]), input[type='text'], input[type='search'], [contenteditable='true']):not(.font-mono, #username, #captcha) {
+  direction: rtl;
+}
+
+html:lang(ug) :is(pre, code, kbd, time, #username, #password, #captcha) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+html:lang(ug) body, html [lang='ug'], html:lang(ug) [data-locale-switcher],
+html:lang(ug) :is(button, textarea, input, [contenteditable='true']):not(.font-mono) {
+  font-family: 'ALKATIP Basma', var(--multilingual);
+  letter-spacing: normal;
+}
+
+html:lang(ug) :is(p, label, button, input, [data-slot='select-item']) { line-height: 1.55; }
+
+html:lang(mn-Mong) :is(body, input, textarea, button) {
+  writing-mode: horizontal-tb;
+  line-height: 1.55;
+  letter-spacing: normal;
+  font-synthesis: none;
+}
+
+html:not(:lang(zh)) .app-shell > main nav.grid a {
+  text-align: center;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+html:not(:lang(zh)) #daily-tasks a > span:last-child {
+  max-width: 40%;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 30rem) {
+  html:not(:lang(zh)) .app-shell > main > header > a > span > span {
+    min-width: 0;
+  }
+
+  html:not(:lang(zh)) .app-shell > main > header > a svg { display: none; }
+
+  html:not(:lang(zh)) .app-shell > main > header > a time {
+    font-size: 0.6875rem;
+    white-space: normal;
+  }
+
+  html:not(:lang(zh)) .app-shell > nav > div > a > span:last-child {
+    max-block-size: 2.7em;
+    line-height: 1.3;
+    overflow: hidden;
+  }
+}

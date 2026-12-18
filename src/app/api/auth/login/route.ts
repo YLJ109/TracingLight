@@ -3,8 +3,20 @@ import { getDb } from '@/storage/database/db';
 import { user as userTable } from '@/storage/database/shared/schema';
 import { eq } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'node:crypto';
 import { verifyPassword, hashPassword } from '@/lib/password';
 import { writeAudit } from '@/lib/audit';
+import { DEMO_USERS, demoPassword } from '@/lib/demo-accounts';
+
+const builtInDemoUsers = Object.values(DEMO_USERS).flat();
+const builtInDemoNames = new Set(builtInDemoUsers.map(user => user.username));
+const demoEnabled = () => process.env.TL_ENABLE_DEMO_LOGIN === 'true';
+
+export function GET() {
+  return NextResponse.json({
+    users: demoEnabled() ? builtInDemoUsers.map(user => ({ ...user, password: demoPassword(user.username) })) : [],
+  }, { headers: { 'Cache-Control': 'no-store' } });
+}
 
 // 内存级登录限流，防止暴力破解（演示/单机场景够用，生产可换 Redis）
 const MAX_ATTEMPTS = 5;             // 每窗口最多失败 5 次
@@ -44,10 +56,10 @@ function clientKey(request: NextRequest, username: string): string {
 export async function POST(request: NextRequest) {
   try {
     const { username, password } = await request.json();
-    if (!username) {
+    if (typeof username !== 'string' || !username) {
       return NextResponse.json({ error: '用户名不能为空' }, { status: 400 });
     }
-    if (!password) {
+    if (typeof password !== 'string' || !password) {
       return NextResponse.json({ error: '密码不能为空' }, { status: 400 });
     }
 
@@ -75,7 +87,9 @@ export async function POST(request: NextRequest) {
     }
 
     // 校验密码
-    if (!verifyPassword(password, userData.password || '')) {
+    const disabledDemoPassword = !demoEnabled() &&
+      builtInDemoNames.has(username) && password === demoPassword(username);
+    if (disabledDemoPassword || !verifyPassword(password, userData.password || '')) {
       return NextResponse.json({ error: '用户名或密码错误' }, { status: 401 });
     }
 
@@ -95,6 +109,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '服务器未配置 JWT_SECRET' }, { status: 500 });
     }
 
+    const sessionDays = /TracingLight(?:Android|Desktop)\//.test(request.headers.get('user-agent') ?? '') ? 30 : 7;
+    const sessionSeconds = sessionDays * 24 * 60 * 60;
     const token = jwt.sign(
       {
         userId: userData.id,
@@ -105,7 +121,7 @@ export async function POST(request: NextRequest) {
         token_version: (userData as unknown as { token_version?: number }).token_version ?? 0,
       },
       secret,
-      { expiresIn: '7d' }
+      { expiresIn: sessionSeconds, jwtid: randomUUID() }
     );
 
     const resp = NextResponse.json({
@@ -117,6 +133,7 @@ export async function POST(request: NextRequest) {
         role: userData.role,
         class_id: userData.class_id,
         student_level: userData.student_level,
+        ui_locale: userData.ui_locale,
       },
       token,
     });
@@ -126,7 +143,7 @@ export async function POST(request: NextRequest) {
       httpOnly: true,
       sameSite: 'lax',
       path: '/',
-      maxAge: 7 * 24 * 60 * 60, // 7 天
+      maxAge: sessionSeconds,
       // L1：生产环境默认启用 secure（token 不落 http）。
       // 但若实际跑在 HTTP 上（如内部服务器/Coze 沙箱无 https），浏览器会拒绝保存 Secure cookie，
       // 导致登录成功后下一个请求无 token 而 401。故提供 COOKIE_SECURE 覆盖：

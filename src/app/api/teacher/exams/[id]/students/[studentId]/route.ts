@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, inArray, and } from 'drizzle-orm';
-import { exam, examAnswer, examGrading, examAttempt, user, course, classInfo, question, knowledgePoint } from '@/storage/database/shared/schema';
-import { isStudentInTeacherScope } from '@/lib/teacher-scope';
+import { buildPaper } from '@/lib/exam-core';
+import { groupQuestionsBySection } from '@/lib/question-order';
+import { examEnroll, examAppeal, exam, examAnswer, examGrading, examAttempt, user, course, classInfo, question, knowledgePoint } from '@/storage/database/shared/schema';
+import { getTeacherClassIds } from '@/lib/teacher-scope';
 
 /**
  * 学生整卷：返回某考生在指定考试的全部题目 + 作答 + 批改。
@@ -22,7 +24,11 @@ export async function GET(
   const row = (await db.select().from(exam).where(eq(exam.id, examId)).execute())[0];
   if (!row) return NextResponse.json({ error: '考试不存在' }, { status: 404 });
   if (row.teacher_id !== r.user.userId) return NextResponse.json({ error: '无权限' }, { status: 403 });
-  if (!await isStudentInTeacherScope(r.user.userId, studentId)) {
+  const roster=db.select().from(examEnroll).where(and(eq(examEnroll.exam_id,examId),eq(examEnroll.student_id,studentId))).get();
+  // 已发布考试按当次名单和教师授课班级复核，后续课程退选不改考试历史。
+  const inClass = db.select({id:user.id}).from(user).where(and(eq(user.id,studentId),eq(user.role,'student'),
+    inArray(user.class_id,await getTeacherClassIds(r.user.userId)))).get();
+  if (!roster || !inClass) {
     return NextResponse.json({ error: '无权查看该学生' }, { status: 403 });
   }
 
@@ -55,10 +61,14 @@ export async function GET(
   const answerMap = new Map(answers.map((a) => [a.question_id, a]));
   const gradingMap = new Map(gradings.map((g) => [g.question_id, g]));
 
-  const details = questions.map((q) => {
+  const appeals=db.select().from(examAppeal).where(and(eq(examAppeal.exam_id,examId),eq(examAppeal.student_id,studentId))).all();
+  const order=buildPaper(examId,studentId,questionIds,row.randomized!==false,{});
+  const ordered=order.flatMap(p=>questions.filter(q=>q.id===p.id));
+  const details = groupQuestionsBySection(ordered).flatMap(s=>s.items).map((q) => {
     const ans = answerMap.get(q.id) || null;
     const grading = gradingMap.get(q.id) || null;
     return {
+      appeal:appeals.find(a=>a.question_id===q.id)??null,
       question: {
         id: q.id,
         question_type: q.question_type,

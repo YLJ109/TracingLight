@@ -11,7 +11,7 @@ export default function TeacherDiscussionDetailPage() {
   const backHref = `/teacher/discussion${courseId ? `?course_id=${courseId}` : ''}`;
   return (
     <>
-      <SetActiveNav href="/teacher/analytics" />
+      <SetActiveNav href="/teacher/discussion" />
       <DiscussionDetail postId={String(params?.id ?? '')} backHref={backHref} />
     </>
   );

@@ -21,7 +21,9 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || undefined;
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    if (status && !['pending','processing','failed','completed'].includes(status))
+      return NextResponse.json({error:'请选择有效的任务状态'},{status:400});
+    const requestedPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const pageSize = Math.min(50, Math.max(1, parseInt(searchParams.get('pageSize') || '20', 10) || 20));
 
     // 状态统计
@@ -51,17 +53,18 @@ export async function GET(request: NextRequest) {
     }
 
     // 近 7 天趋势（按创建日期聚合 pending/completed）
+    const localDay=(date:Date)=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
     const dayKeys: string[] = [];
     const nowDay = new Date();
     for (let i = 6; i >= 0; i--) {
       const d = new Date(nowDay.getFullYear(), nowDay.getMonth(), nowDay.getDate() - i);
-      dayKeys.push(d.toISOString().slice(0, 10));
+      dayKeys.push(localDay(d));
     }
     const dayFill: Record<string, { pending: number; completed: number }> = {};
     for (const k of dayKeys) dayFill[k] = { pending: 0, completed: 0 };
     const allTasks = await db.select({ status: gradingTask.status, created_at: gradingTask.created_at }).from(gradingTask).execute();
     for (const t of allTasks) {
-      const k = toDate(t.created_at).toISOString().slice(0, 10);
+      const k = localDay(toDate(t.created_at));
       if (!dayFill[k]) continue;
       if (t.status === 'pending') dayFill[k].pending += 1;
       if (t.status === 'completed') dayFill[k].completed += 1;
@@ -98,7 +101,8 @@ export async function GET(request: NextRequest) {
       .orderBy(desc(gradingTask.id));
 
     const withStatus = status ? query.where(eq(gradingTask.status, status)) : query;
-    const total = (await withStatus.execute()).length;
+    const total=status ? stats[status as keyof typeof stats] : statusGroups.reduce((sum,g)=>sum+g.c,0);
+    const page=Math.min(requestedPage,Math.max(1,Math.ceil(total/pageSize)));
     const list = await withStatus.limit(pageSize).offset((page - 1) * pageSize).execute();
 
     return NextResponse.json({

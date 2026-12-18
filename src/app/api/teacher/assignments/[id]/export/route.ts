@@ -1,3 +1,4 @@
+import { courseStudentIds } from '@/lib/course-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
@@ -49,7 +50,7 @@ export async function POST(
           id: user.id, username: user.username, real_name: user.real_name,
           class_id: user.class_id, student_level: user.student_level,
         }).from(user).where(and(
-          eq(user.role, 'student'), eq(user.is_active, true), inArray(user.class_id, myClassIds),
+          eq(user.role, 'student'), eq(user.is_active, true), inArray(user.class_id, myClassIds),inArray(user.id,courseStudentIds(asgn.course_id)),
         )).execute()
       : [];
 
@@ -152,7 +153,8 @@ export async function POST(
     linesOut.push(['成绩是否已发布', asgn.grades_published ? '已发布' : '未发布（导出分数仅供教师参考，学生端暂不可见）'].map(csvCell).join(','));
     linesOut.push(''); // 空行分隔
 
-    const qHeader = questionIds.map((qid, i) => `题${i + 1}` + (qById.has(qid) ? `(${qById.get(qid)!.default_score ?? ''}分)` : ''));
+    const scores = asgn.question_scores as Record<number, number> | null;
+    const qHeader = questionIds.map((qid, i) => `题${i + 1}` + (qById.has(qid) ? `(${scores?.[qid] ?? qById.get(qid)!.default_score ?? ''}分)` : ''));
     const headerRow = ['序号', '学号', '姓名', '班级', '状态', '发布状态', '总分', ...qHeader];
     linesOut.push(headerRow.map(csvCell).join(','));
     linesOut.push(...rows.map((r) => r.join(',')));

@@ -27,13 +27,13 @@ const eslintConfig = defineConfig([
       'react-hooks/set-state-in-effect': 'off',
       'no-restricted-syntax': ['error', ...syntaxRules],
       // 存量 ~169 处 `any` 属历史债务，降级为 warn 保留可见性、不阻塞门禁；
-      // 全量类型化在 tsc --noEmit 兜底下按需逐步收敛（见 docs/溯光_全面审查与优化方案.md E1）。
+      // 全量类型化在 tsc --noEmit 兜底下按需逐步收敛。
       '@typescript-eslint/no-explicit-any': 'warn',
     },
   },
   // CommonJS 测试/脚本文件豁免 require 导入限制（属于该格式的合理用法）
   {
-    files: ['**/*.cjs', 'scripts/**/*.js'],
+    files: ['**/*.cjs'],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },
@@ -64,8 +64,8 @@ const eslintConfig = defineConfig([
     // Build artifacts:
     'server.js',
     'dist/**',
-    // Script files (CommonJS):
-    'scripts/**/*.js',
+    // Non-application files:
+    'services/**', 'data/**', '.cache/**',
   ]),
 ]);
 

@@ -13,12 +13,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const examId = parseInt((await params).id);
 
   const ex = (await db.select().from(exam).where(eq(exam.id, examId)).execute())[0];
-  if (!ex) return NextResponse.json({ error: '考试不存在' }, { status: 404 });
+  if (!ex || ex.status === 'draft') return NextResponse.json({ error: '考试不存在' }, { status: 404 });
 
   const enroll = (await db.select().from(examEnroll).where(and(eq(examEnroll.exam_id, examId), eq(examEnroll.student_id, r.user.userId))).execute())[0];
+  if (!enroll || enroll.allow === false || enroll.enroll_status === 'absent') {
+    return NextResponse.json({ error: '无权参加该考试' }, { status: 403 });
+  }
   const courseName = ((await db.select({ name: course.name }).from(course).where(eq(course.id, ex.course_id)).execute())[0]?.name || '');
   const existing = (await db.select().from(examAttempt).where(and(eq(examAttempt.exam_id, examId), eq(examAttempt.student_id, r.user.userId))).execute())[0];
-  const start = canStart(ex, Date.now());
+  const start = canStart(ex, Date.now(), existing);
 
   return NextResponse.json({
     exam: {
@@ -31,6 +34,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     proctor_config: ex.proctor_config ?? defaultProctorConfig(),
     can_start: start.ok,
     can_start_reason: start.reason || null,
-    existing_attempt: existing ? { status: existing.status, deadline: existing.deadline, face_verified: existing.face_verified } : null,
+    existing_attempt: existing ? { status: existing.status, deadline: existing.deadline, face_verified: existing.face_verified, face_strategy: existing.face_strategy } : null,
   });
 }

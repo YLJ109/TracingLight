@@ -1,6 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { Label as UiLabel, localMessage, useLocale } from '@/i18n/locale';
+import { useState } from 'react';
+import Link from 'next/link';
+import { Toolbar, SearchField, ChoiceField, Pager } from '@/components/ui/workspace';
+import { useWorkspaceData } from '@/hooks/use-workspace-data';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch, apiPost } from '@/lib/api-fetch';
 import { SetActiveNav } from '@/components/app-shell';
@@ -27,31 +33,28 @@ interface Post {
   can_delete: boolean;
 }
 
-function fmtTime(t: string): string {
-  if (!t) return '';
-  const d = new Date(t.replace(' ', 'T'));
-  if (Number.isNaN(d.getTime())) return t;
-  const now = new Date();
-  const diffMin = Math.floor((now.getTime() - d.getTime()) / 60000);
-  if (diffMin < 1) return '刚刚';
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour} 小时前`;
-  const diffDay = Math.floor(diffHour / 24);
-  if (diffDay < 7) return `${diffDay} 天前`;
-  return d.toLocaleDateString();
-}
+import { fmtTime } from '@/lib/discussion-time';
 
 export default function TeacherDiscussionPage() {
+  const { locale, ui: uiText } = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
 
   // 课程筛选：['all'] 或具体课程 id（来自后端返回的可访问课程）
-  const initCourse = searchParams.get('course_id') || 'all';
-  const [courseFilter, setCourseFilter] = useState<string>('all');
-  const [courseOptions, setCourseOptions] = useState<Array<{ id: number; name: string }>>([]);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [loading, setLoading] = useState(true);
+  const courseFilter=searchParams.get('course_id') || 'all';
+  const [query,setQuery]=useState('');
+  const [page,setPage]=useState(1);
+  const url='/api/discussion'+(courseFilter==='all'?'':'?course_id='+encodeURIComponent(courseFilter));
+  const {data,error,refresh:fetchPosts}=useWorkspaceData<{data:Post[];courses:{id:number;name:string}[]}>(url);
+  const loading=!data && !error;
+  const posts=data?.data ?? [];
+  const courseOptions=data?.courses ?? [];
+  const visible=posts.filter(item=>[item.title,item.content,item.author.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const current=Math.min(page,Math.ceil(visible.length/10)||1);
+  function changeCourse(value:string) {
+    setPage(1);
+    router.replace('/teacher/discussion'+(value==='all'?'':'?course_id='+encodeURIComponent(value)),{scroll:false});
+  }
   const [composerOpen, setComposerOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -61,35 +64,6 @@ export default function TeacherDiscussionPage() {
   const [deleteTarget, setDeleteTarget] = useState<Post | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // 同步 URL 初始课程（teacher/analytics 带 course_id 跳转时生效）
-  useEffect(() => {
-    if (initCourse && initCourse !== 'all' && initCourse !== courseFilter) setCourseFilter(initCourse);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const fetchPosts = useCallback(() => {
-    setLoading(true);
-    const q = courseFilter !== 'all' ? `?course_id=${courseFilter}` : '';
-    apiFetch(`/api/discussion${q}`)
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.success) {
-          setPosts(json.data || []);
-          // 教师端拿到可访问课程列表，用于课程筛选与发帖选课
-          if (Array.isArray(json.courses)) {
-            setCourseOptions(json.courses);
-            // 默认发帖课程：选中课程 > 首门可访问课程
-            setPostCourseId((prev) => prev || String(courseFilter !== 'all' ? courseFilter : (json.courses[0]?.id ?? '')));
-          }
-        } else toast.error(json.error || '获取讨论失败');
-      })
-      .catch(() => toast.error('获取讨论失败，请稍后重试'))
-      .finally(() => setLoading(false));
-  }, [courseFilter]);
-
-  useEffect(() => { fetchPosts(); }, [fetchPosts]);
-
-  // 统计卡
   const stats = {
     total: posts.length,
     pinned: posts.filter((p) => p.is_pinned).length,
@@ -100,9 +74,9 @@ export default function TeacherDiscussionPage() {
   };
 
   const handlePost = async () => {
-    if (!postCourseId) { toast.error('请先选择要发布到哪门课程的讨论'); return; }
-    if (!title.trim()) { toast.error('请输入标题'); return; }
-    if (!content.trim()) { toast.error('请输入内容'); return; }
+    if (!postCourseId) { toast.error(localMessage('请先选择要发布到哪门课程的讨论')); return; }
+    if (!title.trim()) { toast.error(localMessage('请输入标题')); return; }
+    if (!content.trim()) { toast.error(localMessage('请输入内容')); return; }
     setPosting(true);
     try {
       const res = await apiPost('/api/discussion', {
@@ -113,14 +87,16 @@ export default function TeacherDiscussionPage() {
       });
       const json = await res.json();
       if (json.success) {
-        toast.success('发布成功');
+        toast.success(localMessage('发布成功'));
         setTitle(''); setContent(''); setPinPost(false); setComposerOpen(false);
-        fetchPosts();
+        setQuery('');setPage(1);
+        if(courseFilter!=='all' && courseFilter!==postCourseId) changeCourse(postCourseId);
+        else void fetchPosts();
       } else {
-        toast.error(json.error || '发布失败');
+        toast.error(localMessage(json.error || '发布失败'));
       }
     } catch {
-      toast.error('发布失败，请稍后重试');
+      toast.error(localMessage('发布失败，请稍后重试'));
     } finally {
       setPosting(false);
     }
@@ -133,98 +109,46 @@ export default function TeacherDiscussionPage() {
       const res = await apiFetch(`/api/discussion/${deleteTarget.id}`, { method: 'DELETE' });
       const json = await res.json();
       if (json.success) {
-        toast.success('已删除');
+        toast.success(localMessage('已删除'));
         setDeleteTarget(null);
         fetchPosts();
       } else {
-        toast.error(json.error || '删除失败');
+        toast.error(localMessage(json.error || '删除失败'));
       }
     } catch {
-      toast.error('删除失败，请稍后重试');
+      toast.error(localMessage('删除失败，请稍后重试'));
     } finally {
       setDeleting(false);
     }
   };
 
   return (
-    <div className="space-y-5">
-      <SetActiveNav href="/teacher/analytics" />
+    <div className="space-y-4">
+      <SetActiveNav href="/teacher/discussion" />
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" onClick={() => router.push('/teacher/analytics')} className="gap-1.5 text-muted-foreground hover:text-slate-700 -ml-2">
-            <ArrowLeft className="w-4 h-4" /> 返回
-          </Button>
-          <div>
-            <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-              <MessagesSquare className="w-5 h-5 text-indigo-600" /> 课堂讨论区
-            </h2>
-            <p className="text-xs text-muted-foreground mt-0.5">发布话题、引导学生交流，信息仅在所授课程内可见</p>
-          </div>
-        </div>
-        <Button onClick={() => setComposerOpen(true)} className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-200">
-          <Plus className="w-4 h-4" /> 发布讨论
-        </Button>
-      </div>
-
-      {/* 统计卡 */}
-      <div className="grid grid-cols-3 gap-4">
-        {([
-          { label: '讨论总数', value: stats.total, icon: MessagesSquare, cls: 'from-indigo-400 to-violet-500' },
-          { label: '置顶话题', value: stats.pinned, icon: Pin, cls: 'from-amber-400 to-orange-500' },
-          { label: '今日新增', value: stats.today, icon: CalendarDays, cls: 'from-emerald-400 to-teal-500' },
-        ]).map((s) => {
-          const IconCmp = s.icon;
-          return (
-            <Card key={s.label} className="border-slate-200/60 shadow-sm">
-              <CardContent className="flex items-center gap-3 py-4">
-                <div className={`shrink-0 w-10 h-10 rounded-xl bg-gradient-to-br ${s.cls} flex items-center justify-center shadow-sm`}>
-                  <IconCmp className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <p className="text-xl font-bold leading-tight text-slate-800">{s.value}</p>
-                  <p className="text-xs text-muted-foreground">{s.label}</p>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
-
-      {/* 课程筛选栏 */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-          <ListFilter className="w-3.5 h-3.5" /> 课程范围
-        </span>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            onClick={() => setCourseFilter('all')}
-            className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${courseFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-          >全部</button>
-          {courseOptions.map((c) => (
-            <button
-              key={c.id}
-              onClick={() => setCourseFilter(String(c.id))}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${courseFilter === String(c.id) ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-            >{c.name}</button>
-          ))}
-        </div>
-        <span className="ml-auto text-xs text-muted-foreground">{posts.length} 条</span>
-      </div>
-
+      <Toolbar>
+        <SearchField value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}} placeholder={uiText("搜索标题、内容或作者")}/>
+        <ChoiceField label={uiText("讨论课程")} value={courseFilter} onChange={changeCourse} disabled={posting}
+          options={[{value:'all',label:'全部课程'},...courseOptions.map(c=>({value:String(c.id),label:c.name}))]}/>
+        <Button variant="ghost" onClick={()=>{setQuery('');changeCourse('all');}}><UiLabel>重置</UiLabel></Button>
+        <span className="ml-auto text-sm text-muted-foreground"><UiLabel>共</UiLabel> {stats.total} <UiLabel>条 · 置顶</UiLabel> {stats.pinned} <UiLabel>· 今日新增</UiLabel> {stats.today}</span>
+        <Button disabled={!courseOptions.length || composerOpen} onClick={()=>{
+          setPostCourseId(courseFilter==='all'?String(courseOptions[0]?.id??''):courseFilter);
+          setComposerOpen(true);
+        }}><UiLabel>发布讨论</UiLabel></Button>
+      </Toolbar>
       {/* 发布框 */}
       {composerOpen && (
-        <Card className="border-indigo-200 shadow-md py-0">
+        <Card className="border-primary/30 py-0">
           <CardContent className="p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap gap-2 items-center justify-between">
               <div className="flex items-center gap-2">
-                <MessagesSquare className="w-4 h-4 text-indigo-600" />
-                <span className="text-sm font-semibold">发布讨论</span>
+                <MessagesSquare className="w-4 h-4 text-primary" />
+                <span className="text-sm font-semibold"><UiLabel>发布讨论</UiLabel></span>
               </div>
               <Select value={postCourseId} onValueChange={setPostCourseId}>
                 <SelectTrigger className="w-52">
-                  <SelectValue placeholder="选择发布课程（必选）" />
+                  <SelectValue placeholder={uiText("选择发布课程（必选）")} />
                 </SelectTrigger>
                 <SelectContent>
                   {courseOptions.map((c) => (
@@ -233,32 +157,30 @@ export default function TeacherDiscussionPage() {
                 </SelectContent>
               </Select>
             </div>
-            <input
+            <Input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={120}
-              placeholder="标题（120 字内）"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              placeholder={uiText("标题（120 字内）")}
             />
-            <textarea
+            <Textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
               maxLength={5000}
               rows={4}
-              placeholder="说点什么…（纯文本）"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              placeholder={uiText("说点什么…")} aria-label={uiText("讨论内容")}
             />
             <div className="flex items-center gap-4 text-sm">
               <label className="flex items-center gap-2 text-slate-600 select-none">
-                <input type="checkbox" checked={pinPost} onChange={(e) => setPinPost(e.target.checked)} className="accent-indigo-600" />
-                标记为置顶
+                <input type="checkbox" checked={pinPost} onChange={(e) => setPinPost(e.target.checked)} className="accent-primary" />
+                <UiLabel>标记为置顶</UiLabel>
               </label>
-              {!postCourseId && <span className="text-xs text-rose-500">请先选择课程</span>}
+              {!postCourseId && <span className="text-xs text-rose-500"><UiLabel>请先选择课程</UiLabel></span>}
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setComposerOpen(false)}>取消</Button>
-              <Button onClick={handlePost} disabled={posting || !postCourseId} className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
-                {posting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} 发布
+              <Button variant="ghost" onClick={() => setComposerOpen(false)}><UiLabel>取消</UiLabel></Button>
+              <Button onClick={handlePost} disabled={posting || !postCourseId} className="gap-2">
+                {posting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} <UiLabel>发布</UiLabel>
               </Button>
             </div>
           </CardContent>
@@ -266,46 +188,47 @@ export default function TeacherDiscussionPage() {
       )}
 
       {/* 列表 */}
-      {loading ? (
+      {error ? <div role="alert" className="py-8 text-center"><UiLabel>{error}</UiLabel> <Button variant="outline" onClick={fetchPosts}><UiLabel>重试</UiLabel></Button></div> : loading ? (
         <div className="space-y-3">
-          {[0, 1, 2].map((i) => <div key={i} className="h-28 rounded-2xl bg-muted skeleton-shimmer" />)}
+          {[0, 1, 2].map((i) => <div key={i} className="h-28 rounded-xl bg-muted skeleton-shimmer" />)}
         </div>
-      ) : posts.length === 0 ? (
+      ) : posts.length && !visible.length ? <p className="py-8 text-center text-sm text-muted-foreground"><UiLabel>没有匹配的讨论</UiLabel></p> : posts.length === 0 ? (
         <div className="text-center py-20 text-muted-foreground">
           <MessagesSquare className="w-14 h-14 mx-auto opacity-30" />
-          <p className="text-base mt-4 font-medium">还没有讨论</p>
-          <p className="text-sm mt-1">{courseFilter === 'all' ? '发布第一个话题，引导学生交流吧' : '该课程下还没有讨论，换个范围或发布一条吧'}</p>
+          <p className="text-base mt-4 font-medium"><UiLabel>还没有讨论</UiLabel></p>
+          <p className="text-sm mt-1"><UiLabel>{courseFilter === 'all' ? '发布第一个话题，引导学生交流吧' : '该课程下还没有讨论，换个范围或发布一条吧'}</UiLabel></p>
         </div>
       ) : (
         <div className="space-y-3">
-          {posts.map((p) => (
+          {visible.slice((current-1)*10,current*10).map((p) => (
             <Card
               key={p.id}
-              className="border-slate-200/60 shadow-sm card-hover cursor-pointer py-0"
-              onClick={() => router.push(`/teacher/discussion/${p.id}${courseFilter !== 'all' ? `?course_id=${courseFilter}` : ''}`)}
+              className="relative py-0 hover:border-primary/40"
             >
               <CardContent className="p-4">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     {p.is_pinned && (
                       <Badge className="bg-amber-100 text-amber-700 border-amber-200 gap-1 shrink-0">
-                        <Pin className="w-3 h-3" /> 置顶
+                        <Pin className="w-3 h-3" /> <UiLabel>置顶</UiLabel>
                       </Badge>
                     )}
                     <Badge variant="outline" className="text-xs font-normal shrink-0">{p.course_name}</Badge>
                     <span className="text-sm font-medium text-slate-500 shrink-0">{p.author.name}</span>
-                    {p.author.role === 'teacher' && <Badge className="bg-indigo-100 text-indigo-700 border-indigo-200 text-[10px]">教师</Badge>}
-                    <span className="text-xs text-muted-foreground shrink-0">{fmtTime(p.created_at)}</span>
+                    {p.author.role === 'teacher' && <Badge className="bg-primary/10 text-primary border-primary/25 text-[10px]"><UiLabel>教师</UiLabel></Badge>}
+                    <span className="text-xs text-muted-foreground shrink-0">{fmtTime(p.created_at, locale, uiText)}</span>
                   </div>
                   {p.can_delete && (
                     <Button
                       variant="ghost" size="sm"
-                      className="text-slate-400 hover:text-red-600 shrink-0"
+                      className="relative z-10 text-muted-foreground hover:text-red-600 shrink-0"
                       onClick={(e) => { e.stopPropagation(); setDeleteTarget(p); }}
-                    >删除</Button>
+                    ><UiLabel>删除</UiLabel></Button>
                   )}
                 </div>
-                <h3 className="text-sm font-semibold mt-2 line-clamp-1">{p.title}</h3>
+                <h3 className="mt-2 line-clamp-1 font-semibold">
+                  <Link className="after:absolute after:inset-0" href={`/teacher/discussion/${p.id}${courseFilter==='all'?'':'?course_id='+courseFilter}`}>{p.title}</Link>
+                </h3>
                 <p className="text-sm text-slate-600 mt-1 line-clamp-2 whitespace-pre-wrap">{p.content}</p>
                 <div className="flex items-center gap-4 text-xs text-muted-foreground mt-3">
                   <span className="inline-flex items-center gap-1"><ThumbsUp className="w-3.5 h-3.5" /> {p.like_count}</span>
@@ -314,17 +237,18 @@ export default function TeacherDiscussionPage() {
               </CardContent>
             </Card>
           ))}
+          <Pager total={visible.length} size={10} page={current} onChange={setPage}/>
         </div>
       )}
 
       {/* 删除确认 */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setDeleteTarget(null)}>
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-fade-in-up" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-semibold text-foreground">确认删除该帖子？</h3>
-            <p className="text-sm text-muted-foreground mt-2">删除后帖子与其下所有回复将一并移除，且不可恢复。</p>
+          <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-2xl animate-fade-in-up" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-semibold text-foreground"><UiLabel>确认删除该帖子？</UiLabel></h3>
+            <p className="text-sm text-muted-foreground mt-2"><UiLabel>删除后帖子与其下所有回复将一并移除，且不可恢复。</UiLabel></p>
             <div className="flex justify-end gap-2 mt-5">
-              <Button variant="ghost" onClick={() => setDeleteTarget(null)}>取消</Button>
+              <Button variant="ghost" onClick={() => setDeleteTarget(null)}><UiLabel>取消</UiLabel></Button>
               <Button className="bg-red-600 hover:bg-red-700 text-white" disabled={deleting} onClick={handleDelete}>
                 {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : '确认删除'}
               </Button>

@@ -7,6 +7,7 @@
  * - 含富文本 HTML（img/table/p/div/pre/ul/h.. /br 等块级标记）→ 走 sanitize + 代码高亮 + LaTeX 的 HTML 管线
  * - 其余（Markdown 或纯文本）→ 用 react-markdown(GFM+Math) 统一渲染，兼容换行/代码块/列表/公式
  */
+import { Label as UiLabel } from '@/i18n/locale';
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -17,7 +18,7 @@ import { isRichHTML, renderRichContent } from '@/lib/rich-text';
 
 export default function RichContentView({ content, className = '' }: { content?: string | null; className?: string }) {
   const src = content || '';
-  if (!src.trim()) return <span className="text-slate-300">（留空）</span>;
+  if (!src.trim()) return <span className="text-slate-300"><UiLabel>（留空）</UiLabel></span>;
 
   if (isRichHTML(src)) {
     return (

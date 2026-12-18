@@ -92,10 +92,13 @@ export function buildPaper(
 /** 默认防作弊策略 + 开考策略 + 分级处置阈值 */
 export function defaultProctorConfig() {
   return {
+    allow_camera_skip: false,
     require_face: true,          // 是否必须人脸识别开考
     face_strategy: 'once',       // once=开考即验 / continuous=全程在场
     fullscreen_locked: true,     // 强制全屏（退出记录+拉回）
-    max_switch: 3,               // 切屏/退全屏累计超限 → 自动交卷
+    max_switch: 3,               // 切屏与退出全屏分别计数
+    max_fullscreen_exits: 3 as number | null, // null 仅锁定
+    capture_enabled: false,
     disable_copy: true,          // 禁复制
     disable_paste: true,         // 禁粘贴
     disable_devtools: true,      // 禁 F12/开发者工具
@@ -106,36 +109,46 @@ export function defaultProctorConfig() {
   };
 }
 
-/** 服务器权威 deadline：fixed=start + duration；window=min(start+时长, 窗口内且进入即计时) */
-export function computeDeadline(
-  exam: { time_mode: string | null; start_at: string | null; end_at?: string | null; duration: number | null },
-  nowMs: number
-): { deadline: string; submitted_via: string } {
-  const durationMs = (exam.duration || 60) * 60 * 1000;
-  if (exam.time_mode === 'window') {
-    // 开放窗口：进入即开始个人倒计时，deadline = start + duration
-    const startMs = new Date(exam.start_at ?? '').getTime();
-    const endMs = exam.end_at ? new Date(exam.end_at).getTime() : startMs + durationMs;
-    const dl = Math.min(startMs + durationMs, endMs);
-    return { deadline: new Date(dl).toISOString(), submitted_via: 'exceed' };
-  }
-  // fixed：定时开考，进入后限时 duration
-  const base = Math.max(nowMs, new Date(exam.start_at ?? '').getTime());
-  const dl = base + durationMs;
-  return { deadline: new Date(dl).toISOString(), submitted_via: 'exceed' };
+export function fullscreenLimit(config:{max_fullscreen_exits?:number|null;max_switch?:number}) {
+  return config.max_fullscreen_exits === undefined ? config.max_switch ?? 3 : config.max_fullscreen_exits;
 }
 
-/** 是否已过窗口/开考可进入 */
-export function canStart(raw: { time_mode: string | null; start_at: string | null; end_at?: string | null }, nowMs: number): { ok: boolean; reason?: string } {
-  const startMs = new Date(raw.start_at ?? '').getTime();
-  if (nowMs < startMs) return { ok: false, reason: 'not_started' };
-  if (raw.time_mode === 'window' && raw.end_at) {
-    if (nowMs > new Date(raw.end_at).getTime()) return { ok: false, reason: 'closed' };
+type ExamTiming = {
+  grades_published?: boolean | null;
+  time_mode: string | null;
+  start_at: string | null;
+  end_at?: string | null;
+  duration?: number | null;
+  status?: string | null;
+};
+
+/** 定时考试共用开考时刻，开放窗口从入场时计时。两种模式都受明确的结束时间约束。 */
+export function computeDeadline(exam: ExamTiming, nowMs: number) {
+  const start = Date.parse(exam.start_at ?? '');
+  const base = exam.time_mode === 'window' ? Math.max(nowMs, start) : start;
+  const limit = base + (exam.duration ?? 60) * 60000;
+  const deadline = exam.end_at ? Math.min(limit, Date.parse(exam.end_at)) : limit;
+  return { deadline: new Date(deadline).toISOString(), submitted_via: 'exceed' };
+}
+
+export function canStart(raw: ExamTiming, nowMs: number, attempt?: { status: string | null; deadline: string }) {
+  const start = Date.parse(raw.start_at ?? '');
+  if (raw.grades_published || raw.status === 'closed' || raw.status === 'draft' || !Number.isFinite(start) ||
+      (raw.duration ?? 60) <= 0 || (raw.end_at && !Number.isFinite(Date.parse(raw.end_at)))) {
+    return { ok: false, reason: 'closed' };
   }
-  if (raw.time_mode === 'fixed' && raw.end_at) {
-    if (nowMs > new Date(raw.end_at).getTime()) return { ok: false, reason: 'closed' };
+  if (nowMs < start) return { ok: false, reason: 'not_started' };
+  if (attempt && (attempt.status !== 'in_progress' || !(Date.parse(attempt.deadline) > nowMs))) {
+    return { ok: false, reason: 'closed' };
   }
+  // A teacher can extend an admitted student's own deadline beyond the initial window.
+  if (!attempt && Date.parse(computeDeadline(raw, nowMs).deadline) <= nowMs) return { ok: false, reason: 'closed' };
   return { ok: true };
+}
+
+export function heartbeatGapSeconds(config:unknown) {
+  const period=(config as {heartbeat_seconds?:number}|null)?.heartbeat_seconds;
+  return 3 * (typeof period==='number' && period>0 ? period : 15);
 }
 
 /** 满分归一化：分配每题分值并保证整卷合计 = 100 */
@@ -146,4 +159,9 @@ export function normalizeScores(questions: Array<{ id: number; question_type: st
 /** 判断客观题（复用规则引擎判型） */
 export function isObj(qtype: string): boolean {
   return isObjectiveType(qtype);
+}
+
+/** 服务端草稿修订时间。一次批量保存共用同一时间戳。 */
+export function answerRevision(rows: {saved_at:string|null}[]) {
+  return rows.reduce((latest,r)=>Math.max(latest,Date.parse(r.saved_at??'')||0),0);
 }

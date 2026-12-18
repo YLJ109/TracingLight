@@ -1,5 +1,6 @@
+import { assistantSettings } from '@/lib/ai/provider';
 import { NextRequest, NextResponse } from "next/server";
-import { createAIClient, aiErrorResponse, isAIConfigError } from "@/lib/ai/client";
+import { createAIClient, isAIConfigError } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/server-auth";
 import { getDb, saveDb } from "@/storage/database/db";
 import { qaSession, qaMessage } from "@/storage/database/shared/schema";
@@ -7,28 +8,7 @@ import { eq, and, desc } from "drizzle-orm";
 import { buildUserContent, VISION_MODEL, type IncomingAttachment } from "@/lib/ai/attachments";
 import { aiRateLimit } from "@/lib/ai/ratelimit";
 
-const SYSTEM_PROMPT = `你是「溯光 TracingLight」智慧教育平台的 AI 学习助手，面向高校学生提供学习答疑服务。
-
-你的职责：
-1. 解答课程知识点疑问，讲解题目思路；
-2. 用循序渐进、通俗易懂的方式解释概念；
-3. 数学、代码类问题给出清晰步骤与示例；
-4. 提供学习方法与复习建议。
-
-【输出格式规范（必须遵守）】
-你的回答将以标准 Markdown 渲染（支持标题/列表/表格/加粗/引用/代码高亮），请严格使用以下格式：
-1. 结构化：用「## 小标题」「- 列表」「**加粗**」组织长回答，避免大段纯文本；
-2. 数学公式：一律使用 LaTeX——行内公式写 $E=mc^2$，独立公式写 $$\\int_0^1 x^2 dx = \\frac{1}{3}$$；分式用 \\frac{}{}，根号用 \\sqrt{}，上下标用 ^ 与 _，求和用 \\sum，积分用 \\int，希腊字母用 \\alpha、\\pi 等；
-3. 代码：一律用带语言标注的代码块（\`\`\`python、\`\`\`java 等），保留缩进与换行；
-4. 流程图/结构示意图：当描述步骤流程、结构关系、状态转换时，优先用 mermaid 代码块（\`\`\`mermaid ... \`\`\`，支持 flowchart/graph/sequenceDiagram/classDiagram），而不是纯文字罗列；
-5. 对比类内容优先用 Markdown 表格呈现；
-6. 不要输出原始 HTML 标签；不要使用嵌套复杂 LaTeX 宏。
-
-要求：
-- 回答准确、简洁，避免冗长；
-- 不确定的内容诚实说明，绝不编造；
-- 使用中文回答；
-- 适当使用要点或代码块辅助表达。`;
+import { SYSTEM_PROMPT, courseEvidence } from '@/lib/ai/course-context';
 
 /**
  * AI 答疑 · 流式输出（SSE）
@@ -81,18 +61,19 @@ export async function POST(request: NextRequest) {
     sessionId = created[0]?.id;
   }
 
-  // 取历史 + 保存用户消息（非流式部分先落库）——上下文记忆：最近 30 条
+  const settings = assistantSettings(SYSTEM_PROMPT, true);
   const latestMsgs = await db.select().from(qaMessage)
     .where(eq(qaMessage.session_id, sessionId!))
     .orderBy(desc(qaMessage.id))
-    .limit(30)
+    .limit(settings.history)
     .execute();
   const historyMsgs = latestMsgs.reverse();
   await db.insert(qaMessage).values({ session_id: sessionId!, role: 'user', content: message, attachment: build.persist ? JSON.stringify(build.persist) : null }).execute();
   try { saveDb(); } catch { /* 定时持久化兜底 */ }
 
+  const { context, links, mode, courseId } = await courseEvidence(authUser, message, request.signal);
   const messages = [
-    { role: "system" as const, content: SYSTEM_PROMPT },
+    { role: "system" as const, content: settings.prompt + context },
     ...historyMsgs
       .filter((m) => m.role && m.content)
       .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
@@ -121,15 +102,17 @@ export async function POST(request: NextRequest) {
             await db.update(qaSession).set({ title: message.slice(0, 20) || titleFallback }).where(eq(qaSession.id, sid)).execute();
           }
         } catch { /* 标题更新失败不影响主流程 */ }
-        const client = await createAIClient();
+        const client = await createAIClient(undefined,{feature:'assistant',actor:authUser,courseId});
         // 传入 request.signal：客户端断开/取消时中止上游生成，避免继续烧钱
-        for await (const chunk of client.stream(messages, { model, temperature: 0.5, max_tokens: 1024, signal: request.signal })) {
+        for await (const chunk of client.stream(messages, { model, temperature: 0.5, max_tokens: settings.maxTokens, signal: request.signal })) {
           if (request.signal?.aborted) break;
           if (chunk.content) {
             fullContent += chunk.content;
             send({ delta: chunk.content });
           }
         }
+        if (request.signal.aborted || !fullContent.trim()) throw new Error('Incomplete assistant response');
+        if (links) { fullContent += links; send({ delta: links }); }
         // 流结束：落库 assistant 回复（与非流式接口持久化一致）
         await db.insert(qaMessage).values({ session_id: sid, role: 'assistant', content: fullContent }).execute();
         await db.update(qaSession).set({ updated_at: new Date().toISOString() })
@@ -148,7 +131,7 @@ export async function POST(request: NextRequest) {
         }
         // AI 未配置时给出明确的引导提示，其余情况才提示重试
         const isConfigErr = isAIConfigError(e);
-        send({ error: isConfigErr ? 'AI 服务未配置，请联系管理员前往「系统设置」配置 AI API Key' : 'AI 回复中断，请重试', partial: fullContent, code: isConfigErr ? 'AI_NOT_CONFIGURED' : 'ERROR' });
+        send({ error: isConfigErr ? 'AI 服务未配置，请联系管理员检查模型密钥' : 'AI 回复中断，请重试', partial: fullContent, code: isConfigErr ? 'AI_NOT_CONFIGURED' : 'ERROR' });
       } finally {
         try { controller.close(); } catch { /* already closed */ }
       }
@@ -158,6 +141,7 @@ export async function POST(request: NextRequest) {
   return new Response(stream, {
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
+      'X-Course-Retrieval': mode,
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',

@@ -96,12 +96,18 @@ export async function getServerUser(request: Request): Promise<ServerUser | null
  * Returns ServerUser, or null if not authenticated / forbidden.
  * Caller should return 401/403 when null.
  */
+function assistantEndpoint(request: Request) {
+  const path = new URL(request.url).pathname.replace(/\/$/, '');
+  return ['/api/ta','/api/account','/api/account/change-password','/api/auth/logout','/api/notifications'].includes(path);
+}
+
 export async function requireAuth(
   request: Request,
   requiredRole?: 'teacher' | 'student' | 'admin' | 'assistant'
 ): Promise<ServerUser | null> {
   const user = await getServerUser(request);
   if (!user) return null;
+  if (user.role==='assistant' && !assistantEndpoint(request)) return null;
   if (requiredRole && user.role !== requiredRole) return null;
   return user;
 }
@@ -122,6 +128,7 @@ export async function requireAuthWithStatus(
 ): Promise<RequireAuthStatusResult> {
   const user = await getServerUser(request);
   if (!user) return { user: null, status: 401 };
+  if (user.role==='assistant' && !assistantEndpoint(request)) return {user:null,status:403};
   if (requiredRole && user.role !== requiredRole) return { user: null, status: 403 };
   return { user, status: 200 };
 }

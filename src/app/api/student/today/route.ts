@@ -1,11 +1,14 @@
+import { isBelowWeak } from '@/lib/domain';
+import { visibleErrors } from '@/lib/visible-errors';
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/storage/database/db';
+import { studentCourseIds } from '@/lib/course-access';
+import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { readingMinutesFromSeconds, readingScoreFromMinutes } from '@/lib/reading-score';
 import { eq, and, inArray, sql } from 'drizzle-orm';
 import {
   errorBook, question, knowledgePoint, knowledgeMasteryLog,
-  studyPlan, studySession, course, learningBehaviorLog,
+  studyPlan, studySession, learningBehaviorLog,
 } from '@/storage/database/shared/schema';
 
 /**
@@ -46,7 +49,7 @@ export async function GET(request: NextRequest) {
       next_review_at: errorBook.next_review_at,
       reviewed_at: errorBook.reviewed_at,
     }).from(errorBook)
-      .where(eq(errorBook.student_id, studentId))
+      .where(visibleErrors(studentId))
       .execute();
 
     const dueErrors = errorRows.filter((e) =>
@@ -86,12 +89,12 @@ export async function GET(request: NextRequest) {
       const cur = weakLatest.get(m.knowledge_point_id);
       if (!cur || (m.recorded_at || '') >= (cur.recorded_at || '')) weakLatest.set(m.knowledge_point_id, m);
     }
-    const weakLogs = [...weakLatest.values()].filter((m) => (m.mastery_rate || 0) < 60);
+    const weakLogs = [...weakLatest.values()].filter((m) => isBelowWeak(m.mastery_rate));
     const weakKpIds = weakLogs.map((m) => m.knowledge_point_id);
     const weakKpMap = new Map<number, { name: string; course_id: number | null }>();
     if (weakKpIds.length > 0) {
       (await db.select({ id: knowledgePoint.id, name: knowledgePoint.name, course_id: knowledgePoint.course_id })
-        .from(knowledgePoint).where(inArray(knowledgePoint.id, weakKpIds))
+        .from(knowledgePoint).where(and(inArray(knowledgePoint.id, weakKpIds), inArray(knowledgePoint.course_id, studentCourseIds(studentId))))
         .execute()).forEach((k) => weakKpMap.set(k.id, { name: k.name, course_id: k.course_id }));
     }
 
@@ -119,7 +122,7 @@ export async function GET(request: NextRequest) {
     const sessionKpMap = new Map<number, string>();
     if (sessionKpIds.length > 0) {
       (await db.select({ id: knowledgePoint.id, name: knowledgePoint.name })
-        .from(knowledgePoint).where(inArray(knowledgePoint.id, sessionKpIds))
+        .from(knowledgePoint).where(and(inArray(knowledgePoint.id, sessionKpIds), inArray(knowledgePoint.course_id, studentCourseIds(studentId))))
         .execute()).forEach((k) => sessionKpMap.set(k.id, k.name));
     }
 
@@ -148,7 +151,7 @@ export async function GET(request: NextRequest) {
           masteryRate: m.mastery_rate || 0,
           errorCount: m.error_count || 0,
         })),
-      sessions: todaySessions.map((s) => ({
+      sessions: todaySessions.filter(s => !s.knowledge_point_id || sessionKpMap.has(s.knowledge_point_id)).map((s) => ({
         type: 'session' as const,
         id: s.id,
         knowledgePointName: sessionKpMap.get(s.knowledge_point_id) || '待定知识点',
@@ -219,7 +222,7 @@ export async function POST(request: NextRequest) {
     }
 
     const db = getDb();
-    const err = (await db.select().from(errorBook).where(eq(errorBook.id, errorBookId)).limit(1).execute())[0];
+    const err = (await db.select().from(errorBook).where(visibleErrors(authUser.userId, Number(errorBookId))).limit(1).execute())[0];
     if (!err) return NextResponse.json({ error: '错题不存在' }, { status: 404 });
     if (err.student_id !== authUser.userId) {
       return NextResponse.json({ error: '无权操作该错题' }, { status: 403 });
@@ -232,14 +235,16 @@ export async function POST(request: NextRequest) {
     const wasReviewed = !!err.reviewed_at;
     const mastered = outcome === 'too_easy' || (outcome === 'just_right' && wasReviewed);
 
-    await db.update(errorBook)
+    const [updated] = await db.update(errorBook)
       .set({
         review_status: mastered ? 'mastered' : 'reviewing',
         reviewed_at: today,
         next_review_at: mastered ? null : addDays(today, days),
       })
-      .where(eq(errorBook.id, errorBookId))
-      .execute();
+      .where(visibleErrors(authUser.userId, errorBookId))
+      .returning({id:errorBook.id}).execute();
+    if (!updated) return NextResponse.json({ error: '错题已不可用，请刷新后重试' }, { status: 409 });
+    saveDb();
 
     return NextResponse.json({
       success: true,

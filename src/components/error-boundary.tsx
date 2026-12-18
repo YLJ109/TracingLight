@@ -1,5 +1,6 @@
 "use client";
 
+import { Label as UiLabel } from '@/i18n/locale';
 import { Component, ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -46,13 +47,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-red-100 flex items-center justify-center">
               <AlertTriangle className="w-8 h-8 text-red-500" />
             </div>
-            <h2 className="text-lg font-semibold text-slate-800 mb-2">页面加载异常</h2>
+            <h2 className="text-lg font-semibold text-slate-800 mb-2"><UiLabel>页面加载异常</UiLabel></h2>
             <p className="text-sm text-slate-500 mb-4">
-              {this.state.error?.message || "组件渲染时发生未知错误"}
+              <UiLabel>{this.state.error?.message || "组件渲染时发生未知错误"}</UiLabel>
             </p>
             <Button variant="outline" size="sm" onClick={this.handleReset}>
               <RefreshCw className="w-4 h-4 mr-2" />
-              重试
+              <UiLabel>重试</UiLabel>
             </Button>
           </div>
         </div>

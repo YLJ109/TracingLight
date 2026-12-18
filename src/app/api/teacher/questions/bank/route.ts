@@ -1,3 +1,4 @@
+import { createInput,editInput,questionIssue } from '@/lib/question-input';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
@@ -36,6 +37,11 @@ export async function GET(req: NextRequest) {
     const usage = searchParams.get('usage'); // used | unused
     const page = parseInt(searchParams.get('page') || '1');
     const pageSize = parseInt(searchParams.get('pageSize') || '20');
+    const keyword = searchParams.get('q')?.trim() ?? '';
+    if (keyword.length>200 || !Number.isSafeInteger(page) || page<1 ||
+        !Number.isSafeInteger(pageSize) || pageSize<1 || !Number.isSafeInteger(page*pageSize)) {
+      return NextResponse.json({error:'请检查检索词长度和分页参数'},{status:400});
+    }
     const offset = (page - 1) * pageSize;
 
     const myCourseIds = await getTeacherCourseIds(authUser.userId);
@@ -76,7 +82,11 @@ export async function GET(req: NextRequest) {
     ];
     if (course_id) filters.push(eq(question.course_id, parseInt(course_id)));
     if (knowledge_point_id) filters.push(eq(question.knowledge_point_id, parseInt(knowledge_point_id)));
-    if (question_type) filters.push(eq(question.question_type, question_type));
+    if (keyword) filters.push(sql<boolean>`instr(lower(${question.content}),lower(${keyword})) > 0`);
+    if (question_type) {
+      const aliases = [['multi_choice','multiple_choice'],['programming','code']];
+      filters.push(inArray(question.question_type,aliases.find(group=>group.includes(question_type)) ?? [question_type]));
+    }
     if (difficulty) filters.push(eq(question.difficulty, difficulty));
     // 选题/组卷场景：排除已锁定题目
     if (excludeLocked) filters.push(eq(question.locked, false));
@@ -94,7 +104,7 @@ export async function GET(req: NextRequest) {
     // Get paginated questions
     const questions = await db.select().from(question)
       .where(and(...filters))
-      .orderBy(desc(question.created_at))
+      .orderBy(desc(question.created_at),desc(question.id))
       .limit(pageSize)
       .offset(offset)
       .execute();
@@ -197,71 +207,28 @@ export async function POST(req: NextRequest) {
     const authUser = await requireAuth(req, 'teacher');
     if (!authUser) return NextResponse.json({ error: '未登录' }, { status: 401 });
     const db = getDb();
-    const body = await req.json();
-
-    const {
-      course_id,
-      knowledge_point_id,
-      question_type,
-      difficulty,
-      content,
-      options,
-      answer: answerText,
-      analysis,
-      default_score,
-      source,
-      min_chars,
-      max_chars,
-      min_select,
-      max_select,
-      experiment_template,
-    } = body;
-
-    if (!knowledge_point_id) {
-      return NextResponse.json({ success: false, error: '请选择知识点' }, { status: 400 });
-    }
-
-    const myCourseIds = await getTeacherCourseIds(authUser.userId);
-    // 归属：题目课程必须为本人课程；若未给课程则从知识点反查，仍须归属本人
-    const targetCourseId: number | null = course_id ? Number(course_id) : await kpCourseId(knowledge_point_id);
-    if (targetCourseId != null && !myCourseIds.includes(targetCourseId)) {
-      return NextResponse.json({ success: false, error: '无权在该课程创建题目' }, { status: 403 });
-    }
-
-    // 实验题：将可选 experiment_template 存入 question.options = { template: {...} }
-    let finalOptions: unknown = options || {};
-    if (experiment_template && typeof experiment_template === 'object') {
-      const base = (options && typeof options === 'object') ? options : {};
-      finalOptions = { ...(base as Record<string, unknown>), template: experiment_template };
-    }
-
-    const result = await db.insert(question).values({
-      course_id: targetCourseId ?? course_id ?? null,
-      knowledge_point_id,
-      question_type,
-      difficulty,
-      content,
-      options: finalOptions,
-      answer: answerText,
-      analysis,
-      default_score: default_score || 10,
-      source: source || 'manual',
-      version: 1,
-      is_active: true,
-      min_chars: min_chars == null || min_chars === '' ? null : Number(min_chars) || null,
-      max_chars: max_chars == null || max_chars === '' ? null : Number(max_chars) || null,
-      min_select: min_select == null || min_select === '' ? null : Number(min_select) || null,
-      max_select: max_select == null || max_select === '' ? null : Number(max_select) || null,
-    }).returning().execute();
-
-    const data = result[0];
-
+    const parsed=createInput.safeParse(await req.json().catch(()=>null));
+    if(!parsed.success)return NextResponse.json({error:'请检查课程、知识点、题型、分值及题目内容'},{status:400});
+    const {experiment_template,...fields}=parsed.data;
+    const myCourseIds=await getTeacherCourseIds(authUser.userId);
+    const topicCourse=await kpCourseId(fields.knowledge_point_id);
+    if(!topicCourse)return NextResponse.json({error:'知识点不存在'},{status:404});
+    const courseId=fields.course_id??topicCourse;
+    if(!myCourseIds.includes(courseId) || !myCourseIds.includes(topicCourse))
+      return NextResponse.json({error:'无权使用所选课程或知识点'},{status:403});
+    if(topicCourse!==courseId)return NextResponse.json({error:'知识点不属于所选课程'},{status:400});
+    const issue=questionIssue(fields);
+    if(issue)return NextResponse.json({error:issue},{status:400});
+    const data=db.insert(question).values({
+      ...fields,course_id:courseId,source:fields.source??'manual',
+      options:experiment_template?{template:experiment_template}:fields.options,
+    }).returning().get();
     saveDb();
 
     return NextResponse.json({ success: true, data });
   } catch (error) {
     if (error && typeof (error as { status?: number }).status === "number") return error as NextResponse;
-    console.error('Create question error:', error);
+    console.error('Create question error',error instanceof Error?error.name:'unknown');
     return NextResponse.json({ success: false, error: '创建题目失败' }, { status: 500 });
   }
 }
@@ -271,58 +238,31 @@ export async function PUT(req: NextRequest) {
     const authUser = await requireAuth(req, 'teacher');
     if (!authUser) return NextResponse.json({ error: '未登录' }, { status: 401 });
     const db = getDb();
-    const body = await req.json();
-    const { id, course_id, knowledge_point_id, experiment_template, ...updates } = body;
 
-    if (!id) {
-      return NextResponse.json({ success: false, error: '缺少题目ID' }, { status: 400 });
-    }
-
-    const myCourseIds = await getTeacherCourseIds(authUser.userId);
-    const ownedCourse = await questionCourseId(Number(id));
-    if (ownedCourse == null || !myCourseIds.includes(ownedCourse)) {
-      return NextResponse.json({ success: false, error: '无权修改该题目' }, { status: 403 });
-    }
-    // 不允许迁移到他人课程
-    if (course_id != null && Number(course_id) !== ownedCourse && !myCourseIds.includes(Number(course_id))) {
-      return NextResponse.json({ success: false, error: '无权将该题目迁移至该课程' }, { status: 403 });
-    }
-    // 知识点归属校验
-    if (knowledge_point_id != null) {
-      const kc = await kpCourseId(Number(knowledge_point_id));
-      if (kc != null && !myCourseIds.includes(kc)) {
-        return NextResponse.json({ success: false, error: '无权将该题目关联至该知识点' }, { status: 403 });
-      }
-    }
-
-    const setObj: Record<string, unknown> = { ...updates };
-    // 实验题：experiment_template 与 options 合并存入 options.template
-    if (experiment_template && typeof experiment_template === 'object') {
-      const cur = setObj.options && typeof setObj.options === 'object' ? setObj.options : {};
-      setObj.options = { ...(cur as Record<string, unknown>), template: experiment_template };
-    }
-    if (course_id != null) setObj.course_id = Number(course_id);
-    if (knowledge_point_id != null) setObj.knowledge_point_id = Number(knowledge_point_id);
-    // 规范化可选限制字段：空串/非数值 → null（不限制）
-    for (const f of ['min_chars', 'max_chars', 'min_select', 'max_select'] as const) {
-      const v = setObj[f];
-      setObj[f] = (v === null || v === undefined || v === '') ? null : Number(v) || null;
-    }
-
-    const result = await db.update(question)
-      .set(setObj)
-      .where(eq(question.id, Number(id)))
-      .returning()
-      .execute();
-
-    const data = result[0];
-
+    const parsed=editInput.safeParse(await req.json().catch(()=>null));
+    if(!parsed.success)return NextResponse.json({error:'题目参数无效，请检查题型、分值和内容'},{status:400});
+    const {id,experiment_template,...updates}=parsed.data;
+    const myCourseIds=await getTeacherCourseIds(authUser.userId);
+    const current=db.select().from(question).where(and(eq(question.id,id),eq(question.is_active,true))).get();
+    if(!current || !myCourseIds.includes(current.course_id))
+      return NextResponse.json({error:'无权修改该题目'},{status:403});
+    const next={...current,...updates};
+    const topicCourse=await kpCourseId(next.knowledge_point_id);
+    if(!topicCourse)return NextResponse.json({error:'知识点不存在'},{status:404});
+    if(!myCourseIds.includes(next.course_id)||!myCourseIds.includes(topicCourse))
+      return NextResponse.json({error:'无权使用所选课程或知识点'},{status:403});
+    if(topicCourse!==next.course_id)return NextResponse.json({error:'知识点不属于所选课程'},{status:400});
+    if(experiment_template)updates.options={template:experiment_template};
+    if(!Object.keys(updates).length)return NextResponse.json({error:'未提供修改内容'},{status:400});
+    const issue=questionIssue({...current,...updates});
+    if(issue)return NextResponse.json({error:issue},{status:400});
+    const data=db.update(question).set(updates).where(eq(question.id,id)).returning().get();
     saveDb();
 
     return NextResponse.json({ success: true, data });
   } catch (error) {
     if (error && typeof (error as { status?: number }).status === "number") return error as NextResponse;
-    console.error('Update question error:', error);
+    console.error('Update question error',error instanceof Error?error.name:'unknown');
     return NextResponse.json({ success: false, error: '更新题目失败' }, { status: 500 });
   }
 }

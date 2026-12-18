@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/storage/database/db';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, and, inArray, desc, like } from 'drizzle-orm';
-import { question, knowledgePoint } from '@/storage/database/shared/schema';
+import { hasCustomRoster } from '@/lib/course-access';
+import { exam, question, knowledgePoint } from '@/storage/database/shared/schema';
 import { getTeacherCourseIds } from '@/lib/teacher-scope';
 import { normalizeOptions } from '@/lib/exam-core';
 
@@ -19,10 +20,13 @@ export async function GET(request: NextRequest) {
   const q = searchParams.get('q');
 
   const teacherCourseIds = await getTeacherCourseIds(r.user.userId);
+  if (courseId && (!Number.isSafeInteger(Number(courseId)) || Number(courseId) <= 0))
+    return NextResponse.json({error:'课程编号无效'},{status:400});
+  if (!teacherCourseIds.length) return NextResponse.json({questions:[],templates:[]});
   const filters = [eq(question.is_active, true), eq(question.locked, false)];
   if (courseId) {
-    if (!teacherCourseIds.includes(parseInt(courseId))) return NextResponse.json({ error: '无权操作该课程' }, { status: 403 });
-    filters.push(eq(question.course_id, parseInt(courseId)));
+    if (!teacherCourseIds.includes(Number(courseId))) return NextResponse.json({ error: '无权操作该课程' }, { status: 403 });
+    filters.push(eq(question.course_id, Number(courseId)));
   } else if (teacherCourseIds.length) {
     filters.push(inArray(question.course_id, teacherCourseIds));
   }
@@ -40,7 +44,10 @@ export async function GET(request: NextRequest) {
   const kpMap = new Map<number, string>();
   (await db.select({ id: knowledgePoint.id, name: knowledgePoint.name }).from(knowledgePoint).execute()).forEach((k: any) => kpMap.set(k.id, k.name));
 
-  return NextResponse.json({ questions: questions.map((qq: any) => ({
+  const templates=courseId?db.select({id:exam.id,title:exam.title,question_ids:exam.question_ids}).from(exam)
+    .where(and(eq(exam.course_id,Number(courseId)),eq(exam.teacher_id,r.user.userId)))
+    .orderBy(desc(exam.id)).all().filter(p=>Array.isArray(p.question_ids)):[];
+  return NextResponse.json({ templates,customRoster:courseId?hasCustomRoster(Number(courseId)):false,questions: questions.map((qq: any) => ({
     ...qq,
     options: normalizeOptions(qq.options),
     knowledge_point_name: kpMap.get(qq.knowledge_point_id) || '',

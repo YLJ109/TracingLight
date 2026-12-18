@@ -1,5 +1,8 @@
 'use client';
 
+import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
+import { CourseContext } from '@/components/course-context';
+import { SearchField, Toolbar, Pager } from '@/components/ui/workspace';
 import { useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
 import { toast } from 'sonner';
@@ -38,6 +41,7 @@ interface Material {
   title: string;
   type: string;
   content: string | null;
+  url?: string | null;
   chapter: string | null;
   is_required: boolean;
 }
@@ -50,8 +54,13 @@ interface EditState {
 }
 
 export default function TeacherMaterialsPage() {
+  return <CourseContext view={CourseView}/>;
+}
+
+function CourseView({initialCourse}:{initialCourse:string}) {
+  const uiText=useUiText();
   const [courses, setCourses] = useState<Array<{ id: number; name: string }>>([]);
-  const [courseId, setCourseId] = useState<string>('');
+  const [courseId, setCourseId] = useState<string>(initialCourse);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [edits, setEdits] = useState<Record<number, EditState>>({});
   const [loadingCourses, setLoadingCourses] = useState(true);
@@ -70,36 +79,48 @@ export default function TeacherMaterialsPage() {
     url: '',
   });
 
-  // 加载教师授课课程下拉
-  useEffect(() => {
-    apiFetch('/api/teacher/courses')
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.success) setCourses(json.data);
+  const [retry,setRetry]=useState(0);
+  const [failed,setFailed]=useState(false);
+  const [query,setQuery]=useState('');
+  const [page,setPage]=useState(1);
+  const [preview,setPreview]=useState<Material|null>(null);
+  const [deleting,setDeleting]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setLoadingCourses(true);
+    setFailed(false);
+    apiFetch('/api/teacher/courses',{signal:controller.signal})
+      .then(r=>r.json())
+      .then(json=>{
+        if(controller.signal.aborted) return;
+        if(!json.success || !Array.isArray(json.data)) throw new Error();
+        setCourses(json.data);
+        setCourseId(current=>current || String(json.data[0]?.id??''));
       })
-      .catch(() => toast.error('加载课程列表失败'))
-      .finally(() => setLoadingCourses(false));
-  }, []);
+      .catch(()=>{if(!controller.signal.aborted) setFailed(true);})
+      .finally(()=>{if(!controller.signal.aborted) setLoadingCourses(false);});
+    return ()=>controller.abort();
+  },[retry]);
 
-  // 选择课程后加载该课程材料
-  useEffect(() => {
-    if (!courseId) { setMaterials([]); setEdits({}); return; }
+  useEffect(()=>{
+    if(!courseId) return;
+    const controller=new AbortController();
     setLoadingMaterials(true);
-    apiFetch(`/api/teacher/materials?course_id=${courseId}`)
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.success) {
-          setMaterials(json.data);
-          setEdits(Object.fromEntries(
-            (json.data as Material[]).map((m) => [m.id, { title: m.title, is_required: m.is_required, dirty: false }]),
-          ));
-        } else {
-          toast.error(json.error || '加载材料失败');
-        }
+    setFailed(false);
+    setEdits({});
+    setMaterials([]);
+    apiFetch('/api/teacher/materials?course_id='+courseId,{signal:controller.signal})
+      .then(r=>r.json())
+      .then(json=>{
+        if(controller.signal.aborted) return;
+        if(!json.success) throw new Error();
+        setMaterials(json.data);
+        setEdits(Object.fromEntries((json.data as Material[]).map(m=>[m.id,{title:m.title,is_required:m.is_required,dirty:false}])));
       })
-      .catch(() => toast.error('加载材料失败'))
-      .finally(() => setLoadingMaterials(false));
-  }, [courseId]);
+      .catch(()=>{if(!controller.signal.aborted)setFailed(true);})
+      .finally(()=>{if(!controller.signal.aborted)setLoadingMaterials(false);});
+    return ()=>controller.abort();
+  },[courseId,retry]);
 
   const selectedCourseName = useMemo(
     () => courses.find((c) => String(c.id) === courseId)?.name ?? '',
@@ -134,7 +155,7 @@ export default function TeacherMaterialsPage() {
       });
       const json = await res.json();
       if (json.success) {
-        toast.success(`已保存 ${items.length} 项修改`);
+        toast.success(localMessage(`已保存 ${items.length} 项修改`));
         setEdits((prev) => {
           const next = { ...prev };
           for (const it of items) {
@@ -144,10 +165,10 @@ export default function TeacherMaterialsPage() {
           return next;
         });
       } else {
-        toast.error(json.error || '保存失败');
+        toast.error(localMessage(json.error || '保存失败'));
       }
     } catch {
-      toast.error('网络异常，保存失败');
+      toast.error(localMessage('网络异常，保存失败'));
     } finally {
       setSaving(false);
     }
@@ -155,25 +176,26 @@ export default function TeacherMaterialsPage() {
 
   // 删除单条材料
   const handleDelete = async (id: number) => {
+    setDeleting(true);
     try {
       const res = await apiFetch(`/api/teacher/materials?id=${id}`, { method: 'DELETE' });
       const json = await res.json();
       if (json.success) {
         setMaterials((prev) => prev.filter((m) => m.id !== id));
         setEdits((prev) => { const next = { ...prev }; delete next[id]; return next; });
-        toast.success('已删除该材料');
+        toast.success(localMessage('已删除该材料'));
       } else {
-        toast.error(json.error || '删除失败');
+        toast.error(localMessage(json.error || '删除失败'));
       }
     } catch {
-      toast.error('网络异常，删除失败');
-    }
+      toast.error(localMessage('网络异常，删除失败'));
+    } finally { setDeleting(false); }
   };
 
   // 新增材料：可选上传文件，再 POST 创建记录
   const handleAdd = async () => {
     const title = addForm.title.trim();
-    if (!title) { toast.error('请输入材料标题'); return; }
+    if (!title) { toast.error(localMessage('请输入材料标题')); return; }
 
     let url = addForm.url.trim() || '';
     setAdding(true);
@@ -186,7 +208,7 @@ export default function TeacherMaterialsPage() {
         if (upJson.success && upJson.data?.path) {
           url = '/' + String(upJson.data.path);
         } else {
-          toast.error(upJson.error || '文件上传失败');
+          toast.error(localMessage(upJson.error || '文件上传失败'));
           setAdding(false);
           return;
         }
@@ -206,7 +228,9 @@ export default function TeacherMaterialsPage() {
       });
       const json = await res.json();
       if (json.success) {
-        setMaterials((prev) => [...prev, json.data]);
+        setPage(1);
+        setQuery('');
+        setMaterials(prev=>[json.data,...prev]);
         setEdits((prev) => ({
           ...prev,
           [json.data.id]: { title: json.data.title, is_required: json.data.is_required, dirty: false },
@@ -214,49 +238,30 @@ export default function TeacherMaterialsPage() {
         setAddOpen(false);
         setAddForm({ title: '', type: 'video', chapter: '', is_required: false, url: '' });
         setAddFile(null);
-        toast.success('材料添加成功');
+        toast.success(localMessage('材料添加成功'));
       } else {
-        toast.error(json.error || '添加失败');
+        toast.error(localMessage(json.error || '添加失败'));
       }
     } catch {
-      toast.error('网络异常，添加失败');
+      toast.error(localMessage('网络异常，添加失败'));
     } finally {
       setAdding(false);
     }
   };
 
+  const filtered=materials.filter(m=>[m.title,m.chapter].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const current=Math.min(page,Math.ceil(filtered.length/12)||1);
+  const busy=saving || adding || deleting;
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold text-slate-800">
-            <Library className="w-5 h-5 text-violet-600" /> 学习材料管理
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            对指定课程的教材清单维护标题，并可标记「必学」章节（学生端按必学重点查看）。
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" onClick={() => setAddOpen(true)} disabled={!courseId} className="gap-1.5">
-            <Plus className="w-4 h-4" /> 添加材料
-          </Button>
-          <Button onClick={handleSave} disabled={!hasDirty || saving} className="gap-1.5">
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            保存修改
-          </Button>
-        </div>
-      </div>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-violet-600" /> 选择课程
-          </CardTitle>
-          <CardDescription>仅展示当前教师授课的课程，材料均归属于所选课程。</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Select value={courseId} onValueChange={setCourseId} disabled={loadingCourses}>
-            <SelectTrigger className="w-full sm:w-80">
+    <div className="space-y-4">
+      <Toolbar>
+        <Select value={courseId} onValueChange={value=>{
+          if(hasDirty && !window.confirm(localMessage('切换课程会放弃未保存的修改，继续吗？'))) return;
+          setQuery('');
+          setPage(1);
+          setCourseId(value);
+        }} disabled={loadingCourses || busy}>
+            <SelectTrigger className="w-full sm:w-60">
               <SelectValue placeholder={loadingCourses ? '加载课程中...' : '请选择课程'} />
             </SelectTrigger>
             <SelectContent>
@@ -265,41 +270,44 @@ export default function TeacherMaterialsPage() {
               ))}
             </SelectContent>
           </Select>
-        </CardContent>
-      </Card>
-
-      {courseId && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">{selectedCourseName || `课程材料`}</CardTitle>
-            <CardDescription>
-              {materials.length > 0
-                ? `共 ${materials.length} 条材料，切换「必学」标记、编辑标题后点击右上角「保存修改」提交。`
-                : '该课程暂无学习材料。'}
-            </CardDescription>
+        <SearchField placeholder={uiText("搜索材料标题或章节")} value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/>
+        {query && <Button variant="ghost" onClick={()=>{setQuery('');setPage(1);}}><UiLabel>重置</UiLabel></Button>}
+        <span className="ml-auto text-sm text-muted-foreground"><UiLabel>{hasDirty?'有未保存的修改':''}</UiLabel></span>
+          <Button variant="outline" onClick={() => setAddOpen(true)} disabled={!courseId || busy || loadingMaterials || failed} className="gap-1.5">
+            <Plus className="w-4 h-4" /> <UiLabel>添加材料</UiLabel>
+          </Button>
+          <Button onClick={handleSave} disabled={!hasDirty || busy} className="gap-1.5">
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <UiLabel>保存修改</UiLabel>
+          </Button>
+      </Toolbar>
+      {failed ? <p role="alert"><UiLabel>加载失败</UiLabel> <Button onClick={()=>setRetry(v=>v+1)}><UiLabel>重试</UiLabel></Button></p>:
+        !courseId ? <p className="py-10 text-center"><UiLabel>{loadingCourses?'正在加载课程…':'暂无授课课程'}</UiLabel></p>:
+        <Card className="gap-0 py-0">
+          <CardHeader className="border-b py-3">
+            <CardTitle className="text-base">{selectedCourseName} · {filtered.length} <UiLabel>份材料</UiLabel></CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="px-0">
             {loadingMaterials ? (
-              <div className="flex items-center justify-center py-10 text-slate-400">
-                <Loader2 className="w-5 h-5 animate-spin mr-2" /> 加载中...
+              <div className="flex items-center justify-center py-10 text-muted-foreground">
+                <Loader2 className="w-5 h-5 animate-spin mr-2" /> <UiLabel>加载中...</UiLabel>
               </div>
-            ) : materials.length === 0 ? (
-              <div className="text-center py-10 text-slate-400 text-sm">暂无材料，可先在其他流程中发布学习材料。</div>
+            ) : !filtered.length ? (
+              <p className="py-10 text-center text-sm text-muted-foreground"><UiLabel>{query?'没有匹配的材料':'这门课还没有材料，可点击添加材料。'}</UiLabel></p>
             ) : (
-              <div className="space-y-2.5">
-                {materials.map((m) => {
+              <div className="divide-y">
+                {filtered.slice((current-1)*12,current*12).map(m=>{
                   const edit = edits[m.id];
                   if (!edit) return null;
                   return (
                     <div
                       key={m.id}
-                      className="flex items-center gap-3 rounded-xl border border-border bg-white px-3 py-2.5"
-                    >
-                      <input
+                    className="flex flex-wrap items-center gap-3 px-4 py-3">
+                    <Input aria-label={uiText("材料标题")} disabled={busy} maxLength={200}
                         value={edit.title}
                         onChange={(e) => updateEdit(m.id, { title: e.target.value })}
-                        className="flex-1 min-w-0 text-sm px-2 py-1 rounded-lg border border-border outline-none focus:ring-2 focus:ring-violet-300 bg-slate-50"
-                        placeholder="材料标题"
+                    className="min-w-40 flex-1"
+                        placeholder={uiText("材料标题")}
                       />
                       {m.chapter && (
                         <Badge variant="outline" className="shrink-0 text-[11px]">
@@ -311,38 +319,41 @@ export default function TeacherMaterialsPage() {
                       </Badge>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <Star className={`w-4 h-4 ${edit.is_required ? 'text-amber-400 fill-amber-400' : 'text-slate-300'}`} />
-                        <span className="text-xs text-slate-500">{edit.is_required ? '必学' : '选学'}</span>
+                        <span className="text-xs text-slate-500"><UiLabel>{edit.is_required ? '必学' : '选学'}</UiLabel></span>
                         <Switch
+                        disabled={busy}
                           checked={edit.is_required}
                           onCheckedChange={(v) => updateEdit(m.id, { is_required: v })}
-                          aria-label="必学标记"
+                          aria-label={uiText("必学标记")}
                         />
                       </div>
+                    <Button variant="ghost" size="sm" onClick={()=>setPreview(m)}><UiLabel>预览</UiLabel></Button>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
-                            title="删除该材料"
+                            className="text-muted-foreground hover:text-red-600 hover:bg-red-50 shrink-0"
+                          disabled={busy}
+                            title={uiText("删除该材料")}
                           >
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </AlertDialogTrigger>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>删除该材料？</AlertDialogTitle>
+                            <AlertDialogTitle><UiLabel>删除该材料？</UiLabel></AlertDialogTitle>
                             <AlertDialogDescription>
-                              将删除「{edit.title}」及其关联的学生学习记录，此操作不可撤销。
+                              <UiLabel>将删除「</UiLabel>{edit.title}<UiLabel>」及其关联的学生学习记录，此操作不可撤销。</UiLabel>
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
-                            <AlertDialogCancel>取消</AlertDialogCancel>
+                            <AlertDialogCancel><UiLabel>取消</UiLabel></AlertDialogCancel>
                             <AlertDialogAction
                               className="bg-red-600 hover:bg-red-700"
                               onClick={() => handleDelete(m.id)}
                             >
-                              确认删除
+                              <UiLabel>确认删除</UiLabel>
                             </AlertDialogAction>
                           </AlertDialogFooter>
                         </AlertDialogContent>
@@ -354,64 +365,76 @@ export default function TeacherMaterialsPage() {
             )}
           </CardContent>
         </Card>
-      )}
+      }
+      {filtered.length>12 && <Pager total={filtered.length} size={12} page={current} onChange={setPage}/>}
+      <Dialog open={!!preview} onOpenChange={v=>{if(!v)setPreview(null);}}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{preview?.title}</DialogTitle>
+            <DialogDescription>{selectedCourseName} · <UiLabel>{preview?.chapter || '未设置章节'}</UiLabel></DialogDescription>
+          </DialogHeader>
+          <p className="whitespace-pre-wrap break-words text-sm leading-6">{preview?.content || <UiLabel>未提供文字内容</UiLabel>}</p>
+          {preview?.url && /^(https?:[\/]{2}|\/(?![\/\\]))/i.test(preview.url) &&
+            <Button asChild variant="outline"><a href={preview.url} target="_blank" rel="noopener noreferrer"><UiLabel>打开材料文件</UiLabel></a></Button>}
+        </DialogContent>
+      </Dialog>
 
       {/* 新增材料弹窗 */}
       <Dialog open={addOpen} onOpenChange={(o) => { if (!adding) setAddOpen(o); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Plus className="w-5 h-5 text-violet-600" /> 添加学习材料
+              <Plus className="w-5 h-5 text-primary" /> <UiLabel>添加学习材料</UiLabel>
             </DialogTitle>
-            <DialogDescription>为当前课程新增一条学习材料记录（可选上传文件）。</DialogDescription>
+            <DialogDescription><UiLabel>为当前课程新增一条学习材料记录（可选上传文件）。</UiLabel></DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-1">
             <div className="space-y-1.5">
-              <Label>材料标题</Label>
+              <Label><UiLabel>材料标题</UiLabel></Label>
               <Input
                 value={addForm.title}
                 onChange={(e) => setAddForm({ ...addForm, title: e.target.value })}
-                placeholder="例如：微视频1"
+                placeholder={uiText("例如：微视频1")}
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>材料类型</Label>
+                <Label><UiLabel>材料类型</UiLabel></Label>
                 <Select value={addForm.type} onValueChange={(v) => setAddForm({ ...addForm, type: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="video">视频</SelectItem>
-                    <SelectItem value="document">文档</SelectItem>
-                    <SelectItem value="slide">课件</SelectItem>
+                    <SelectItem value="video"><UiLabel>视频</UiLabel></SelectItem>
+                    <SelectItem value="document"><UiLabel>文档</UiLabel></SelectItem>
+                    <SelectItem value="slide"><UiLabel>课件</UiLabel></SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label>章节</Label>
+                <Label><UiLabel>章节</UiLabel></Label>
                 <Input
                   value={addForm.chapter}
                   onChange={(e) => setAddForm({ ...addForm, chapter: e.target.value })}
-                  placeholder="例如：第1章 语法基础"
+                  placeholder={uiText("例如：第1章 语法基础")}
                 />
               </div>
             </div>
             {addForm.type === 'video' && (
               <div className="space-y-1.5">
-                <Label>视频链接（推荐哔哩哔哩链接）</Label>
+                <Label><UiLabel>视频链接（推荐哔哩哔哩链接）</UiLabel></Label>
                 <Input
                   value={addForm.url}
                   onChange={(e) => setAddForm({ ...addForm, url: e.target.value })}
-                  placeholder="例如：https://www.bilibili.com/video/BV1c4411e77t"
+                  placeholder={uiText("例如：https://www.bilibili.com/video/BV1c4411e77t")}
                 />
-                <p className="text-xs text-slate-400">粘贴B站视频链接会自动解析为内嵌播放器；留空+上传文件使用站内直链播放</p>
+                <p className="text-xs text-muted-foreground"><UiLabel>粘贴B站视频链接会自动解析为内嵌播放器；留空+上传文件使用站内直链播放</UiLabel></p>
               </div>
             )}
             <div className="space-y-1.5">
-              <Label>{addForm.type === 'video' ? '上传本地视频文件（可选）' : '上传文件（可选）'}</Label>
+              <Label><UiLabel>{addForm.type === 'video' ? '上传本地视频文件（可选）' : '上传文件（可选）'}</UiLabel></Label>
               <label className="flex items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 cursor-pointer hover:bg-slate-50">
-                <Upload className="w-4 h-4 text-slate-400 shrink-0" />
+                <Upload className="w-4 h-4 text-muted-foreground shrink-0" />
                 <span className="text-sm text-slate-500 truncate">
-                  {addFile ? addFile.name : '点击选择文件（视频/文档/课件，≤20MB）'}
+                  {addFile ? addFile.name : <UiLabel>点击选择文件（视频/文档/课件，≤20MB）</UiLabel>}
                 </span>
                 <input
                   type="file"
@@ -422,8 +445,8 @@ export default function TeacherMaterialsPage() {
                   <button
                     type="button"
                     onClick={(e) => { e.preventDefault(); setAddFile(null); }}
-                    className="text-slate-400 hover:text-red-600 ml-auto shrink-0"
-                    aria-label="移除文件"
+                    className="text-muted-foreground hover:text-red-600 ml-auto shrink-0"
+                    aria-label={uiText("移除文件")}
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -433,20 +456,20 @@ export default function TeacherMaterialsPage() {
             <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
               <div className="flex items-center gap-1.5">
                 <Star className={`w-4 h-4 ${addForm.is_required ? 'text-amber-400 fill-amber-400' : 'text-slate-300'}`} />
-                <span className="text-sm text-slate-600">{addForm.is_required ? '必学' : '选学'}</span>
+                <span className="text-sm text-slate-600"><UiLabel>{addForm.is_required ? '必学' : '选学'}</UiLabel></span>
               </div>
               <Switch
                 checked={addForm.is_required}
                 onCheckedChange={(v) => setAddForm({ ...addForm, is_required: v })}
-                aria-label="必学标记"
+                aria-label={uiText("必学标记")}
               />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAddOpen(false)} disabled={adding}>取消</Button>
+            <Button variant="outline" onClick={() => setAddOpen(false)} disabled={adding}><UiLabel>取消</UiLabel></Button>
             <Button onClick={handleAdd} disabled={adding} className="gap-1.5">
               {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              确认添加
+              <UiLabel>确认添加</UiLabel>
             </Button>
           </DialogFooter>
         </DialogContent>

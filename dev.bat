@@ -1,15 +1,10 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-title TracingLight - Dev
-set NODE_ENV=development
-if not defined PORT set PORT=5000
-if exist "%~dp0node_modules\.bin\tsx.cmd" goto run
-echo  Dependencies not installed. Run setup.bat first.
-pause
+setlocal EnableExtensions
+cd /d "%~dp0" || exit /b 1
+node -e "if(+process.versions.node.split('.')[0]<22)process.exit(1)" || goto fail
+set "NODE_ENV=development"
+node --watch --import tsx src/server.ts || goto fail
+exit /b 0
+:fail
+echo [ERROR] dev failed. Check Node 22+, pnpm and the errors above. Run setup.bat for initial deployment.
 exit /b 1
-:run
-call "%~dp0node_modules\.bin\tsx.cmd" watch src/server.ts
-echo.
-echo  Server stopped. Press any key to exit.
-pause

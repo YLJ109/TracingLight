@@ -21,7 +21,7 @@ export interface CurrentUser {
   token?: string;
 }
 
-const AUTH_KEY = 'tracinglight_user';
+export const AUTH_KEY = 'tracinglight_user';
 const USER_UPDATED_EVENT = 'tracinglight:user-updated';
 
 let cachedUser: CurrentUser | null = null;
@@ -46,7 +46,6 @@ export function clearUserCache() {
   cachedUser = null;
   if (typeof window !== 'undefined') {
     localStorage.removeItem(AUTH_KEY);
-    document.cookie = 'tracinglight_token=; path=/; max-age=0';
   }
 }
 
@@ -86,6 +85,8 @@ export function useCurrentUser() {
 
 /** Sign out and clear all state */
 export async function signOut() {
+  const response = await fetch('/api/auth/logout', { method: 'POST', signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error('退出失败');
   clearUserCache();
   if (typeof window !== 'undefined') {
     window.location.href = '/';

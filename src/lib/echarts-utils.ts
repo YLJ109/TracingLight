@@ -11,5 +11,11 @@ export function initChart(el: HTMLElement): echarts.ECharts {
   if (existing) {
     try { existing.dispose(); } catch { /* ignore */ }
   }
-  return echarts.init(el);
+  const chart=echarts.init(el,{textStyle:{fontFamily:getComputedStyle(el).fontFamily}});
+  if (document.fonts?.status==='loading') {
+    void document.fonts.ready.then(()=>{
+      if (el.isConnected && !chart.isDisposed()) chart.resize();
+    });
+  }
+  return chart;
 }

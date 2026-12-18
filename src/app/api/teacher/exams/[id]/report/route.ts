@@ -27,7 +27,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   const attempts = await db.select().from(examAttempt).where(eq(examAttempt.exam_id, examId)).execute();
   const attemptBySid = new Map(attempts.map((a) => [a.student_id, a]));
-  const gradings = await db.select().from(examGrading).where(eq(examGrading.exam_id, examId)).execute();
+  const gradings=db.select().from(examGrading).where(eq(examGrading.exam_id,examId)).all()
+    .map(g=>({...g,total_score:g.teacher_override_score??g.total_score}));
   const gradingsBySid = new Map<number, typeof gradings>();
   for (const g of gradings) {
     if (!gradingsBySid.has(g.student_id)) gradingsBySid.set(g.student_id, []);
@@ -42,8 +43,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const submitted = !!att && ['submitted', 'auto_submitted', 'terminated'].includes(String(att.status));
     // 得分为已批（completed）题目合计；主观题待批不计分
     const score = rows.reduce((s, g) => s + (g.status === 'completed' && g.total_score != null ? g.total_score : 0), 0);
-    const subjective_pending = rows.filter((g) => g.status === 'pending').length;
-    const graded = submitted && subjective_pending === 0 && rows.length > 0;
+    const subjective_pending = rows.filter((g) => g.status !== 'completed').length;
+    const graded = submitted && subjective_pending === 0 && rows.length === (row.question_ids as number[]).length;
     let state: string;
     if (submitted) state = 'submitted';
     else if (en.enroll_status === 'absent') state = 'absent';
@@ -52,7 +53,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const percent = submitted ? Math.round((score / full) * 1000) / 10 : null;
     return {
       student: { id: stu?.id || en.student_id, real_name: stu?.real_name || '', username: stu?.username || '', class_name: classNames.get(stu?.class_id ?? 0) || '' },
-      state, score: submitted ? Math.round(score) : null, full, graded, subjective_pending,
+      state, score: submitted ? score : null, full, graded, subjective_pending,
       percent,
       submitted_via: att?.submitted_via || null,
       submitted_at: att?.submitted_at || null,
