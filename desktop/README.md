@@ -8,7 +8,7 @@
 
 ## 开发版
 
-同一台电脑运行教学服务时，使用 `desktop/launch.ps1` 直接打开客户端，或加 `-Terminal` 显示服务终端。已有服务时两个入口均复用该服务。带终端入口会读取已保存的局域网地址，前端、后端和 HTTPS 网关共享同一 Node 进程，关闭服务终端会停止本次启动的服务。首次配置见 [局域网部署](../services/lan/README.md)。
+同一台电脑运行教学服务时，使用 `desktop/launch.ps1` 直接打开客户端，或加 `-Terminal` 显示服务终端。已有服务时两个入口均复用该服务。新启动的服务会读取已保存的局域网地址，前端、后端和 HTTPS 网关共享同一 Node 进程。关闭服务终端会停止本次启动的服务。首次配置见 [局域网部署](../services/lan/README.md)。
 
 桌面端适用 Windows 10 1809 以上或 Windows 11 x64，需要 .NET Framework 4.8、PowerShell 7 和 Edge WebView2 Evergreen 运行时。先按[项目说明](../README.md)部署。首次构建下载锁定版本的微软 WebView2 SDK 并核对 SHA-256，后续复用本机缓存。
 

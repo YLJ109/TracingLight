@@ -39,7 +39,7 @@ try {
     if (!(Test-Path -LiteralPath '.next/BUILD_ID')) { throw '请先完成项目生产构建。' }
     $lanArgs=@()
     $settings=Join-Path $env:LOCALAPPDATA 'TracingLight/Lan/network.json'
-    if ($Terminal -and (Test-Path -LiteralPath $settings)) {
+    if (Test-Path -LiteralPath $settings) {
         . ./services/lan/identity.ps1
         $config=Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
         $identity=Get-TracingLightLanIdentity $config.bind
