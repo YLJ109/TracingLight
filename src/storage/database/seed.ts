@@ -30,13 +30,14 @@ function loadSettings() {
 
 async function main() {
   const { values, tokens } = parseArgs({ tokens:true, options:{
-    output:{type:'string'}, seed:{type:'string'}, 'if-missing':{type:'boolean'}, fresh:{type:'boolean'}, scenarios:{type:'boolean'},
+    output:{type:'string'}, seed:{type:'string'}, 'if-missing':{type:'boolean'}, 'env-only':{type:'boolean'}, fresh:{type:'boolean'}, scenarios:{type:'boolean'},
   }});
   if (tokens.length !== Object.keys(values).length || (values.fresh && values.output !== undefined) ||
       (values.output !== undefined && (!values.output.trim() || values.output.startsWith('-')))) {
-    throw Error('用法：pnpm seed [--output 新库路径 | --fresh] [--scenarios] [--seed 随机编号] [--if-missing]');
+    throw Error('用法：pnpm seed [--output 新库路径 | --fresh] [--scenarios] [--seed 随机编号] [--if-missing] [--env-only]');
   }
-  loadSettings();
+  if (!values['env-only']) loadSettings();
+  else if ((process.env.JWT_SECRET?.trim().length ?? 0) < 32) throw new Error('JWT_SECRET 至少需要 32 位');
   const ctx = context(values.seed || randomBytes(16).toString('hex'));
   const scenarios = values.scenarios ?? false;
   const name = scenarios ? 'scenarios' : 'demo';
