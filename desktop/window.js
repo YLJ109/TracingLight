@@ -70,8 +70,21 @@
       button:last-child:active { background: #b32231; }
       button:focus-visible { outline: 2px solid #008272; outline-offset: -2px; }
       svg { pointer-events: none; }
+      .page-progress {
+        position: fixed; inset: 0 0 auto; height: 3px; overflow: hidden; pointer-events: none;
+        background: rgb(0 123 105 / 15%);
+      }
+      .page-progress::after {
+        content: ""; display: block; width: 38%; height: 100%;
+        background: #00977e; border-radius: 0 4px 4px 0;
+        animation: page-progress .9s ease-in-out infinite;
+      }
+      @keyframes page-progress { from { transform: translateX(-100%); } to { transform: translateX(265%); } }
       @media (width < 768px) { div { right: 4px; gap: 0; } div::before { margin-right: 5px; } button { width: 36px; } }
-      @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+      @media (prefers-reduced-motion: reduce) {
+        button { transition: none; }
+        .page-progress::after { width: 100%; animation: none; }
+      }
     `;
     const group = document.createElement('div');
     const edges = document.createElement('aside');
@@ -94,7 +107,12 @@
       });
       edges.append(grip);
     });
-    shadow.append(styles,group,edges);
+    const progress = document.createElement('output');
+    progress.className = 'page-progress';
+    progress.setAttribute('role','status');
+    progress.setAttribute('aria-label','正在打开页面');
+    progress.hidden = true;
+    shadow.append(styles,group,edges,progress);
     const svg = 'http://www.w3.org/2000/svg';
     const icons = {
       minimize: ['最小化','M3 8.5H13'],
@@ -122,6 +140,28 @@
       group.append(button);
     }
     let exam = false;
+    let progressTimeout;
+    const stopProgress = () => {
+      clearTimeout(progressTimeout);
+      progress.hidden = true;
+    };
+    const startProgress = () => {
+      if (exam || caption.hidden) return;
+      clearTimeout(progressTimeout);
+      progress.hidden = false;
+      progressTimeout = setTimeout(stopProgress,12000);
+    };
+    document.addEventListener('click',event=>{
+      if (!event.isTrusted || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const link = event.target instanceof Element && event.target.closest('a[href]');
+      if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
+      const next = new URL(link.href,location.href);
+      if (next.origin === location.origin && (next.pathname !== location.pathname || next.search !== location.search)) startProgress();
+    });
+    // Next.js commits client-side navigations through the browser history.
+    window.navigation?.addEventListener('currententrychange',stopProgress);
+    window.navigation?.addEventListener('navigateerror',stopProgress);
+    window.addEventListener('pageshow',stopProgress);
     const resumeKey = 'tl-desktop-exam';
     const requestLock = () => {
       if (exam && document.fullscreenElement)
@@ -133,6 +173,7 @@
       exam = data === 'exam';
       edges.hidden = data === 'maximized';
       caption.hidden = exam || data === 'fullscreen';
+      if (caption.hidden) stopProgress();
       update(group.children[1],data === 'maximized' ? 'restore' : 'maximize');
       if (exam) {
         const id = location.pathname.match(/^\/student\/exams\/(\d+)\/take\/?$/)?.[1];

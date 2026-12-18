@@ -24,10 +24,13 @@ function Assert-Rejected([hashtable]$Values, [string]$Reason) {
 
 New-Item -ItemType Directory -Path $Work | Out-Null
 try {
-    & javac.exe --release 11 -encoding UTF-8 -d $Work "$Repository/android/src/cn/tracinglight/app/AttachmentDownload.java" "$PSScriptRoot/AttachmentDownloadTest.java"
-    if ($LASTEXITCODE) { throw 'Could not compile attachment tests.' }
+    $Sources = Join-Path $Repository 'android/src/cn/tracinglight/app'
+    & javac.exe --release 11 -encoding UTF-8 -d $Work "$Sources/AttachmentDownload.java" "$Sources/LanLink.java" "$PSScriptRoot/AttachmentDownloadTest.java" "$PSScriptRoot/LanLinkTest.java"
+    if ($LASTEXITCODE) { throw 'Could not compile Android policy tests.' }
     & java.exe -ea -classpath $Work cn.tracinglight.app.AttachmentDownloadTest
     if ($LASTEXITCODE) { throw 'Attachment policy failed.' }
+    & java.exe -ea -classpath $Work cn.tracinglight.app.LanLinkTest
+    if ($LASTEXITCODE) { throw 'LAN address reuse failed.' }
     $env:TRACINGLIGHT_ANDROID_STORE_PASS = [guid]::NewGuid().ToString('N')
     $env:TRACINGLIGHT_ANDROID_KEY_PASS = $null
     $Values = @{ Sdk = $Sdk; SigningKey = $Key; SigningAlias = 'offline'; Output = $Apk }

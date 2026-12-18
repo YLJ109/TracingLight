@@ -6,10 +6,10 @@
 pwsh -NoProfile -File desktop/build.ps1 -Release
 pwsh -NoProfile -File desktop/installer/build.ps1
 pwsh -NoProfile -File tests/windows-installer-smoke.ps1
-Get-FileHash -Algorithm SHA256 -LiteralPath data/cache/windows-distribution/TracingLight-1.0.1-Setup.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath data/cache/windows-distribution/TracingLight-1.0.2-Setup.exe
 ```
 
-默认产物为 `data/cache/windows-distribution/TracingLight-1.0.1-Setup.exe`。编译器首次从 [NSIS 3.11 便携包](https://community.chocolatey.org/packages/nsis.portable/3.11.0) 提取原版 ZIP，不执行包内安装脚本。每次编译都先验证 ZIP 的 SHA-256，再在独立缓存目录解压编译。编译器缓存位于 `data/cache/windows-installer/verified.zip`。离线构建可预先提供同一校验值的原版压缩包。
+默认产物为 `data/cache/windows-distribution/TracingLight-1.0.2-Setup.exe`。编译器首次从 [NSIS 3.11 便携包](https://community.chocolatey.org/packages/nsis.portable/3.11.0) 提取原版 ZIP，不执行包内安装脚本。每次编译都先验证 ZIP 的 SHA-256，再在独立缓存目录解压编译。编译器缓存位于 `data/cache/windows-installer/verified.zip`。离线构建可预先提供同一校验值的原版压缩包。
 
 安装包使用 NSIS Unicode 引导程序，在 Windows x64 上安装 64 位客户端。构建时检查客户端和 WebView2Loader 的 PE 架构，仅打包 `desktop/release/bin` 中的主程序、圆角图标、三个 WebView2 DLL 及两份许可说明。目标机器需有 .NET Framework 4.8 和 WebView2 Evergreen 运行时。安装包不启动或部署教学服务器，不含服务器数据库、密钥及本机用户配置。当前安装包未签名。
 

@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 const port = 5000;
 const usage = 'node services/lan/gateway.mjs --bind IP --allow IP [--allow IP ...] --cert cert.pem --key key.pem [--demo-catalog]';
 
-function privateAddress(ip) {
+export function privateAddress(ip) {
   if (!isIPv4(ip)) return false;
   const [a,b] = ip.split('.').map(Number);
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
@@ -37,6 +37,10 @@ function headersForNextHop(headers) {
 
 function forwardHeaders(req, authority) {
   const headers = headersForNextHop(req.headers);
+  if (headers.cookie) {
+    headers.cookie=headers.cookie.split(/;\s*/).filter(item=>!item.startsWith('tl_demo_device=')).join('; ');
+    if (!headers.cookie) delete headers.cookie;
+  }
   for (const name of Object.keys(headers)) {
     if (/^(?:x-forwarded-|x-middleware-|x-invoke-|x-nextjs-|x-now-)/.test(name) ||
       ['forwarded','x-real-ip','x-matched-path','x-rewrite-url','x-original-url','x-http-method-override',
@@ -84,12 +88,15 @@ function reply(res, status, payload) {
 }
 
 // Only the CLI creates a listener. The handler can be exercised with an isolated loopback transport.
-export function gatewayHandler({bind, allow, demoCatalog=false}) {
+export function gatewayHandler({bind, allow, demoCatalog=false, localPeer, deviceAccess}) {
   const authority = bind + ':' + port;
   return (req,res) => {
-    if (!allow.has(req.socket.remoteAddress) ||
-        req.headersDistinct.host?.length !== 1 || req.headers.host !== authority ||
-        (req.headers.origin !== undefined && req.headers.origin !== 'https://' + authority)) {
+    const trusted = allow.has(req.socket.remoteAddress);
+    const mobile = localPeer && req.headers.host === '127.0.0.1:5000';
+    const target = mobile ? '127.0.0.1:5000' : authority;
+    if ((!trusted && !(mobile && localPeer(req.socket.remoteAddress))) ||
+        req.headersDistinct.host?.length !== 1 || req.headers.host !== target ||
+        (req.headers.origin !== undefined && req.headers.origin !== 'https://' + target)) {
       return reply(res,403,{error:'Access denied'});
     }
     const path = pathForPolicy(req.url);
@@ -99,17 +106,20 @@ export function gatewayHandler({bind, allow, demoCatalog=false}) {
     }
     // Both the local service and this gateway must explicitly enable the demo directory.
     const login = /\/api\/auth\/login(?:\.json|\.rsc|\.prefetch\.rsc)?$/.test(path);
-    if (req.method !== 'POST' && login && !demoCatalog) {
+    const access=mobile && demoCatalog && req.method==='GET' && path==='/api/auth/login'
+      ? deviceAccess?.(req) : undefined;
+    if (req.method !== 'POST' && login && (!demoCatalog || !(trusted || access?.granted))) {
       return reply(res,200,{users:[]});
     }
 
     const fail = () => reply(res,502,{error:'Local service unavailable'});
     const request = http.request({
-      hostname:'127.0.0.1', port, method:req.method, path:req.url, headers:forwardHeaders(req,authority),
+      hostname:'127.0.0.1', port, method:req.method, path:req.url, headers:forwardHeaders(req,target),
     }, upstream => {
       if (res.destroyed) { upstream.destroy(); return; }
       upstream.on('error',fail);
-      const headers=clientHeaders(upstream,authority);
+      const headers=clientHeaders(upstream,target);
+      if (access?.cookie) headers['set-cookie']=[...(headers['set-cookie'] ?? []),access.cookie];
       if (login) headers['cache-control']='private, no-store';
       res.writeHead(upstream.statusCode,headers);
       res.flushHeaders();

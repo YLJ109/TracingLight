@@ -22,7 +22,7 @@ async function listen(t,fn){
   return server;
 }
 
-async function fixture(t,flags=[],app=(_req,res)=>res.end('ok')){
+async function fixture(t,flags=[],app=(_req,res)=>res.end('ok'),localPeer,deviceAccess){
   const calls=[];
   const upstream=await listen(t,app);
   const targetPort=upstream.address().port;
@@ -33,7 +33,7 @@ async function fixture(t,flags=[],app=(_req,res)=>res.end('ok')){
     calls.push(options);
     return request({...options,agent:false,port:targetPort},callback);
   });
-  const handler=gatewayHandler(configuration([...args,...flags]));
+  const handler=gatewayHandler({...configuration([...args,...flags]),localPeer,deviceAccess});
   let peer=mobile;
   const gateway=await listen(t,(req,res)=>{
     Object.defineProperty(req.socket,'remoteAddress',{value:peer,configurable:true});
@@ -54,6 +54,67 @@ async function fixture(t,flags=[],app=(_req,res)=>res.end('ok')){
   }
   return {send,open,calls,upstream,remote:address=>{peer=address;}};
 }
+
+test('mobile discovery accepts LAN peers without publishing the demo directory to them',async t=>{
+  const {lanNetwork}=await import('../services/lan/discovery.mjs');
+  const net=lanNetwork({address:bind,prefix:24,hotspot:'192.168.2.254'});
+  const {send,remote,calls}=await fixture(t,['--demo-catalog'],undefined,net.contains);
+  const headers={host:'127.0.0.1:5000',origin:'https://127.0.0.1:5000'};
+  remote('192.168.2.254');
+  assert.equal((await send('/',headers)).status,200);
+  assert.deepEqual(JSON.parse((await send('/api/auth/login',headers)).body),{users:[]});
+  assert.equal((await send('/',{...headers,origin:'https://elsewhere.invalid'})).status,403);
+  assert.equal((await send('/')).status,403);
+  remote('192.168.3.1');
+  assert.equal((await send('/',headers)).status,403);
+  assert.equal(calls.length,1);
+  remote(mobile);
+  assert.equal((await send('/api/auth/login',headers)).body.toString(),'ok');
+});
+
+test('demo grant is one use, survives a network change and stays out of the upstream',async t=>{
+  const fs=require('node:fs');
+  const path=require('node:path');
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'tl-demo-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {mobileDirectory}=await import('../services/lan/demo-access.mjs');
+  const grant=path.join(dir,'demo-once.json');
+  const {send,remote,calls}=await fixture(t,['--demo-catalog'],undefined,()=>true,mobileDirectory(dir));
+  const headers={host:'127.0.0.1:5000'};
+  const url='/api/auth/login';
+  const address='192.168.2.22';
+  remote(address);
+  fs.writeFileSync(grant,JSON.stringify({address,expires:Date.now()-1}));
+  assert.deepEqual(JSON.parse((await send(url,headers)).body),{users:[]});
+  fs.writeFileSync(grant,JSON.stringify({address,expires:Date.now()+90000}));
+  const first=await send(url,headers);
+  assert.equal(first.body.toString(),'ok');
+  assert.equal(fs.existsSync(grant),false);
+  const cookie=first.headers['set-cookie'][0];
+  assert.match(cookie,/Secure; HttpOnly; SameSite=Strict/);
+  assert.deepEqual(JSON.parse((await send(url,headers)).body),{users:[]});
+  remote('192.168.43.1');
+  assert.equal((await send(url,{...headers,cookie:'other=1; '+cookie.split(';')[0]})).body.toString(),'ok');
+  assert.equal(calls.at(-1).headers.cookie,'other=1');
+  assert.deepEqual(JSON.parse((await send(url,{...headers,cookie:'tl_demo_device='+'0'.repeat(64)})).body),{users:[]});
+});
+
+test('Wi-Fi, hotspot, address change and disconnect update the active gateways',async ()=>{
+  const {lanNetwork,trackNetworks}=await import('../services/lan/discovery.mjs');
+  const wlan={address:'192.168.43.108',prefix:24,hotspot:'192.168.43.1'};
+  const network=lanNetwork(wlan);
+  assert.deepEqual(network.destinations,['192.168.43.255','192.168.43.1']);
+  assert.equal(network.contains('192.168.43.255'),false);
+  assert.equal(network.contains('192.168.43.1'),true);
+  assert.equal(lanNetwork({...wlan,prefix:0}),null);
+  assert.equal(lanNetwork({...wlan,address:'198.18.0.1'}),null);
+  const next={address:'172.20.10.8',prefix:28,hotspot:'172.20.10.1'};
+  assert.deepEqual(lanNetwork(next).destinations,['172.20.10.15','172.20.10.1']);
+  const changes=[];
+  const update=trackNetworks(net=>{changes.push('+'+net.address);return ()=>changes.push('-'+net.address);});
+  update([wlan]); update([wlan]); update([next]); update([]);
+  assert.deepEqual(changes,['+'+wlan.address,'-'+wlan.address,'+'+next.address,'-'+next.address]);
+});
 
 test('only a single private interface and individually named RFC 1918 addresses are accepted',()=>{
   const config=configuration([...args,'--allow','10.2.3.4','--allow','172.31.255.2']);

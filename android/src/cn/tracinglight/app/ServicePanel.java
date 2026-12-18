@@ -43,7 +43,7 @@ final class ServicePanel extends ScrollView {
         return b;
     }
     ServicePanel(Activity ctx,String origin,String status,boolean loading,
-                 boolean edit,Consumer<String> connect,Runnable showEditor) {
+                 boolean edit,Consumer<String> connect,Runnable showEditor,String manual,Consumer<String> local) {
         super(ctx); owner=ctx;
         setFillViewport(true);
         setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -74,22 +74,31 @@ final class ServicePanel extends ScrollView {
             action("服务设置",false,showEditor);
         } else if (edit) {
             EditText url=new EditText(ctx);
-            url.setText(origin.equals("https://configure.invalid")?"":origin);url.setHint("https://");url.setSingleLine();
+            boolean discovery=!AppConfig.DISCOVERY.isEmpty();
+            if(discovery) action("自动查找局域网电脑",true,()->local.accept(""));
+            url.setText(discovery && origin.equals(AppConfig.SERVER) ? manual :
+                origin.equals("https://configure.invalid")?"":origin);
+            url.setHint(discovery?"电脑 IP 或学校 HTTPS 地址":"https://");url.setSingleLine();
             url.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
             url.setSelectAllOnFocus(true);url.setTextSize(15);url.setTextColor(ink);
             url.setPadding(dp(12),0,dp(12),0);
             GradientDrawable bg=shape(Color.rgb(248,252,252),12);
             bg.setStroke(dp(1),Color.rgb(187,216,214));url.setBackground(bg);
             line(url,50,18);
-            action("保存并连接",true,()->{
-                String next=ServiceOrigin.parse(url.getText().toString());
+            action("保存并连接",!discovery,()->{
+                String input=url.getText().toString();
+                String ip=LanLink.privateIp(input);
+                if(discovery && ip!=null) { local.accept(ip); return; }
+                String next=ServiceOrigin.parse(input);
                 if (next==null) { url.setError("请输入有效的 HTTPS 服务地址，不含路径"); return; }
                 connect.accept(next);
             });
-            if (!AppConfig.SERVER.equals("https://configure.invalid"))
+            if (!discovery && !AppConfig.SERVER.equals("https://configure.invalid"))
                 action("使用默认服务",false,()->connect.accept(AppConfig.SERVER));
         } else {
-            label(origin,13,muted,false,14);
+            if(!AppConfig.DISCOVERY.isEmpty() && origin.equals(AppConfig.SERVER))
+                label(manual.isEmpty()?"局域网 · 自动发现":"电脑 · "+manual,13,muted,false,14);
+            else label(origin,13,muted,false,14);
             action("重新连接",true,()->connect.accept(origin));
             action("服务设置",false,showEditor);
         }

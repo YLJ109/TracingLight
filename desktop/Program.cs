@@ -14,9 +14,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("溯光 TracingLight")]
 [assembly: AssemblyProduct("溯光 TracingLight")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
-[assembly: AssemblyInformationalVersion("1.0.1")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyInformationalVersion("1.0.2")]
 
 namespace TracingLight {
     static class Program {
@@ -78,6 +78,8 @@ namespace TracingLight {
         }
         WebView2 web = NewBrowser();
         readonly Label status = new Label { AutoSize=true, ForeColor=Color.FromArgb(12,68,65), Font=new Font("Microsoft YaHei UI",12) };
+        readonly ProgressBar loading = new ProgressBar { Style=ProgressBarStyle.Marquee, MarqueeAnimationSpeed=28,
+            Visible=false, AccessibleName="正在加载页面" };
         readonly Button retry = new Button { Text="重新连接", Width=118, Height=38, FlatStyle=FlatStyle.Flat, Visible=false };
         readonly FlowLayoutPanel actions = new FlowLayoutPanel { WrapContents=false, Size=new Size(132,36) };
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
@@ -85,7 +87,7 @@ namespace TracingLight {
         string home = "/";
         public Desktop(string origin=LocalService) {
             Origin=origin;
-            Controls.AddRange(new Control[]{web,status,retry,actions});
+            Controls.AddRange(new Control[]{web,status,retry,actions,loading});
             foreach (string label in new[]{"最小化","最大化","关闭"}) {
                 var button = new Button { FlatStyle=FlatStyle.Flat, AccessibleName=label, Margin=Padding.Empty,
                     Size=new Size(44,36), Font=new Font("Segoe MDL2 Assets",10),
@@ -105,6 +107,7 @@ namespace TracingLight {
         void LayoutStatus() {
             status.Location = new Point((ClientSize.Width-status.Width)/2, ClientSize.Height/2-40);
             retry.Location = new Point((ClientSize.Width-retry.Width)/2, ClientSize.Height/2+8);
+            if (IsHandleCreated) loading.SetBounds((ClientSize.Width-Px(184))/2,ClientSize.Height/2-8,Px(184),Px(5));
             actions.Location = new Point(ClientSize.Width-actions.Width-12,12);
 #if RELEASE
             if (connection!=null && IsHandleCreated) connection.CenterIn(ClientSize,Px(96));
@@ -118,6 +121,7 @@ namespace TracingLight {
             web.Visible=false;
             actions.Visible=status.Visible=true;
             retry.Visible=failed;
+            loading.Visible=!failed;
             status.Text=message;
             LayoutStatus();
 #endif
@@ -194,7 +198,7 @@ namespace TracingLight {
                     return;
                 }
                 HasPage=true;
-                status.Visible=retry.Visible=actions.Visible=false;
+                status.Visible=retry.Visible=actions.Visible=loading.Visible=false;
 #if RELEASE
                 connection.Visible=false;
                 AcceptButton=null;

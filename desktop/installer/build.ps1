@@ -1,7 +1,7 @@
 # Requires PowerShell 7. Only the pinned portable compiler archive is extracted.
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version='1.0.1',
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version='1.0.2',
     [string]$TestRoot
 )
 $ErrorActionPreference='Stop'

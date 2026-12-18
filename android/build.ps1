@@ -26,10 +26,19 @@ if ($Server -cne $LocalServer -and (
     [string]::IsNullOrEmpty($ParsedServer.Host)
 )) { throw 'Use an HTTPS origin without a path, or the local USB endpoint.' }
 if ($ParsedServer) { $Server = $ParsedServer.GetLeftPart([UriPartial]::Authority) }
+$automatic=$Server -eq 'https://auto.invalid'
+$discoveryId=''
+if ($automatic -and !$LanCA) { throw 'Automatic LAN requires the public LAN issuer.' }
 if ($LanCA) {
-    if (!$SigningKey -or !$ParsedServer -or $ParsedServer.Host -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)' -or
-        $ParsedServer.HostNameType -ne [UriHostNameType]::IPv4) { throw 'Local trust requires a signed private IPv4 service.' }
+    if (!$SigningKey -or !$ParsedServer -or (!$automatic -and ($ParsedServer.Host -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)' -or
+        $ParsedServer.HostNameType -ne [UriHostNameType]::IPv4))) { throw 'Local trust requires a signed private IPv4 or automatic LAN service.' }
     $LanCA=(Resolve-Path -LiteralPath $LanCA).Path
+    $trustHost=$ParsedServer.Host
+    if ($automatic) {
+        $trustHost='127.0.0.1'
+        $Server='https://127.0.0.1:5000'
+        $discoveryId=(Get-FileHash -LiteralPath $LanCA -Algorithm SHA256).Hash.Substring(0,24).ToLowerInvariant()
+    }
     $pem=[IO.File]::ReadAllText($LanCA).Trim()
     if ($pem -notmatch '\A-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\z') { throw 'Expected a public PEM certificate only.' }
     $trusted=[Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($pem)
@@ -70,7 +79,7 @@ try {
     if ($SigningKey) {
         $content=[IO.File]::ReadAllText($manifest).Replace('package="cn.tracinglight.app"','package="cn.tracinglight.mobile"')
         $content=$content.Replace('android:name=".MainActivity"','android:name="cn.tracinglight.app.MainActivity"')
-        $content=$content -replace 'android:versionCode="\d+"','android:versionCode="10000"' -replace 'android:versionName="[^"]+"','android:versionName="1.0.0"'
+        $content=$content -replace 'android:versionCode="\d+"','android:versionCode="10003"' -replace 'android:versionName="[^"]+"','android:versionName="1.0.3"'
         $content=$content.Replace('<application ','<application android:debuggable="false" android:usesCleartextTraffic="false" ')
         $content=$content.Replace('</activity>','<meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/></activity>')
         $manifest=Join-Path $BuildTemp 'AndroidManifest.xml'
@@ -83,10 +92,10 @@ try {
     if ($LanCA) {
         New-Item -ItemType Directory -Path 'res/raw' | Out-Null
         Copy-Item -LiteralPath $LanCA -Destination 'res/raw/lan_ca.crt'
-        ('<network-security-config><base-config cleartextTrafficPermitted="false" /><domain-config cleartextTrafficPermitted="false"><domain>'+ $ParsedServer.Host +'</domain><trust-anchors><certificates src="@raw/lan_ca"/></trust-anchors></domain-config></network-security-config>') |
+        ('<network-security-config><base-config cleartextTrafficPermitted="false" /><domain-config cleartextTrafficPermitted="false"><domain>'+ $trustHost +'</domain><trust-anchors><certificates src="@raw/lan_ca"/></trust-anchors></domain-config></network-security-config>') |
             Set-Content -Encoding utf8NoBOM 'res/xml/network_security.xml'
     }
-    "package cn.tracinglight.app; final class AppConfig { static final String SERVER = `"$Server`"; }" |
+    "package cn.tracinglight.app; final class AppConfig { static final String SERVER = `"$Server`"; static final String DISCOVERY = `"$discoveryId`"; }" |
         Set-Content -Encoding utf8NoBOM -LiteralPath 'AppConfig.java'
     # The source currently contains JPEG bytes despite its .png name.
     $Logo = Join-Path $ProjectRoot 'public/logo.png'

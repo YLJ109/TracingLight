@@ -6,9 +6,20 @@
 
 安装版应用数据保存在 `%LOCALAPPDATA%\TracingLight\DesktopRelease`。只有开发版会尝试从项目目录启动服务。退出程序时可选择收进托盘。
 
-## 开发版
+## 同一台电脑运行客户端和教学服务
 
-同一台电脑运行教学服务时，使用 `desktop/launch.ps1` 直接打开客户端，或加 `-Terminal` 显示服务终端。已有服务时两个入口均复用该服务。新启动的服务会读取已保存的局域网地址，前端、后端和 HTTPS 网关共享同一 Node 进程。关闭服务终端会停止本次启动的服务。首次配置见 [局域网部署](../services/lan/README.md)。
+先用 `setup.bat` 完成本机部署，安装客户端或构建开发版后，使用 PowerShell 7 执行 `./desktop/shortcuts.ps1`。仅在演示环境加 `-Demo`。两个快捷方式调用项目目录中的 `desktop/launch.ps1`，依赖本机 Node.js 和生产构建，无需 Docker。移动项目或更换 PowerShell 路径后需重新创建快捷方式。
+
+| 入口 | 启动与退出 |
+| --- | --- |
+| 溯光 | 隐藏终端。收进托盘后教学服务继续运行。选择「退出应用」时随客户端停止本次启动的服务，手机也会断开。 |
+| 溯光（带终端） | 显示服务日志。退出客户端后服务仍运行。关闭终端会停止服务，并向本机客户端发送关闭请求。 |
+
+两个入口冷启动时都会显示加载窗口。进入桌面客户端后，点击站内链接会在窗口顶部显示进度条，切页完成后自动收起。
+
+先直接启动再点「带终端」，会显示原服务的终端，此后由终端控制服务退出。重复打开任一入口都复用正在运行的服务。通过 `start.bat` 等独立启动的服务仍由原入口管理。已保存的局域网配置会自动启用，前端、后端和 HTTPS 网关共用一个 Node 进程。首次配置见[局域网部署](../services/lan/README.md)。
+
+## 开发版
 
 桌面端适用 Windows 10 1809 以上或 Windows 11 x64，需要 .NET Framework 4.8、PowerShell 7 和 Edge WebView2 Evergreen 运行时。先按[项目说明](../README.md)部署。首次构建下载锁定版本的微软 WebView2 SDK 并核对 SHA-256，后续复用本机缓存。
 
@@ -40,7 +51,7 @@ pwsh -NoProfile -File desktop/build.ps1 -Shortcut
 
 ## 回归
 
-本机已有 5000 服务时运行窗口测试。考试测试使用独立的临时数据库、会话、回环端口和模拟学生账号，不使用正式考试。测试会显示独立窗口。
+启动方式测试需先关闭 5000 服务，执行 `pwsh -NoProfile -File tests/windows-launch-smoke.ps1`。测试使用独立数据库和 WebView 配置。另行启动 5000 服务后可运行以下窗口测试。考试测试使用独立的临时数据库、会话、回环端口和模拟学生账号，不使用正式考试。测试会显示独立窗口。
 
 ```powershell
 pwsh -NoProfile -File tests/windows-shell-smoke.ps1

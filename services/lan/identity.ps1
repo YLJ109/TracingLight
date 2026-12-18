@@ -1,5 +1,5 @@
 # The private issuer is never installed as a Windows or Android system trust anchor.
-function Get-TracingLightLanIdentity([string]$Bind) {
+function Get-TracingLightLanIdentity([string]$Bind,[switch]$Mobile) {
     if ($Bind -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)' -or
         ([ipaddress]::Parse($Bind)).ToString() -ne $Bind) { throw 'Specify a private IPv4 address.' }
     $folder = Join-Path $env:LOCALAPPDATA 'TracingLight/Lan'
@@ -14,8 +14,9 @@ function Get-TracingLightLanIdentity([string]$Bind) {
     [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]$folder,$acl)
     $caPath = Join-Path $folder 'issuer.crt'
     $protectedPath = Join-Path $folder 'issuer.protected'
-    $certPath = Join-Path $folder "$Bind.crt"
-    $keyPath = Join-Path $folder "$Bind.key"
+    $name=if ($Mobile) { "mobile-$Bind" } else { $Bind }
+    $certPath = Join-Path $folder "$name.crt"
+    $keyPath = Join-Path $folder "$name.key"
     foreach ($p in @($caPath,$protectedPath,$certPath,$keyPath)) {
         if ((Test-Path -LiteralPath $p) -and (Get-Item -LiteralPath $p -Force).LinkType) { throw 'Unexpected LAN file link.' }
     }
@@ -54,6 +55,8 @@ function Get-TracingLightLanIdentity([string]$Bind) {
             $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=TracingLight LAN',$leaf,$hash,$padding)
             $san=[Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
             $san.AddIpAddress([ipaddress]::Parse($Bind))
+            # The Android TCP relay passes TLS through unchanged, using a stable app-local origin.
+            if ($Mobile) { $san.AddIpAddress([ipaddress]::Loopback) }
             $request.CertificateExtensions.Add($san.Build())
             $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($false,$false,0,$true))
             $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new('DigitalSignature, KeyEncipherment',$true))

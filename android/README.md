@@ -6,11 +6,26 @@
 
 ## 签名发行版
 
+### 自动发现版
+
+使用当前电脑公开的局域网 CA 证书制作安装包，使用原发布密钥签名。以下命令中的 `auto.invalid` 是构建选项，运行时不访问该域名。
+
+```powershell
+$out = New-Item -ItemType Directory -Force -Path data/cache/mobile-distribution
+./android/release.ps1 -Server https://auto.invalid -LanCA "$env:LOCALAPPDATA/TracingLight/Lan/issuer.crt" -Output "$($out.FullName)/TracingLight-1.0.3-LAN.apk"
+```
+
+从[桌面快捷方式](../desktop/README.md)启动教学服务，手机连接同一 Wi-Fi 或电脑加入手机热点。首次自动发现并验证服务后，应用会保存电脑地址。下次先尝试该地址，连不上时才重新发现。长按溯光图标选择「服务地址」，可输入电脑私网 IP，或点「自动查找局域网电脑」立即重新发现。手动指定其他学校的 HTTPS 服务会清除当前登录状态。
+
+自动发现包与电脑的 CA 对应，电脑换 IP 无需换包。应用在手机回环地址转发加密的 TCP 流量，WebView 使用稳定的 HTTPS 来源，证书只信任到该来源。电脑更换 CA 时需要重新制作安装包。无需打开 USB 调试或安装系统根证书。演示账号目录的授权方式见[局域网说明](../services/lan/README.md)。
+
+### 固定地址版
+
 使用 [局域网 HTTPS 服务](../services/lan/README.md) 时，先生成服务证书，再执行下列命令。仅首次在没有发行密钥的机器上加 `-InitializeSigningKey`。更换机器时应恢复原来的密钥。
 
 ```powershell
 $out = New-Item -ItemType Directory -Force -Path data/cache/mobile-distribution
-./android/release.ps1 -Server "https://${Bind}:5000" -LanCA "$env:LOCALAPPDATA/TracingLight/Lan/issuer.crt" -Output "$($out.FullName)/TracingLight-1.0.0.apk"
+./android/release.ps1 -Server "https://${Bind}:5000" -LanCA "$env:LOCALAPPDATA/TracingLight/Lan/issuer.crt" -Output "$($out.FullName)/TracingLight-1.0.3.apk"
 ```
 
 自建 CA 的公共证书只用于构建时指定的私网 IP，其他 HTTPS 地址仍由系统证书链验证。无需在手机系统里安装根证书。切换到学校公开受信任的 HTTPS 服务时可省略 `-LanCA`。更换自建证书或绑定 IP 要使用原签名重新打包。覆盖安装前核对签名指纹，不要卸载旧版本来绕过签名检查。

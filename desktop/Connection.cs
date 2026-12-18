@@ -22,6 +22,8 @@ namespace TracingLight {
         internal readonly Button LocalButton=ActionButton("使用本机服务",false,2);
         internal readonly Button Back=ActionButton("返回",false,3);
         readonly Icon logo;
+        readonly ProgressBar progress=new ProgressBar { Style=ProgressBarStyle.Marquee, MarqueeAnimationSpeed=28,
+            Visible=false, AccessibleName="正在连接" };
         string message="";
         bool busy;
         string previousAddress;
@@ -50,7 +52,7 @@ namespace TracingLight {
             Address.Enter+=(s,e)=>Invalidate();
             Address.Leave+=(s,e)=>Invalidate();
             Address.TextChanged+=(s,e)=>UpdateCaption();
-            Controls.AddRange(new Control[]{Address,Submit,LocalButton,Back});
+            Controls.AddRange(new Control[]{Address,Submit,LocalButton,Back,progress});
         }
         void UpdateCaption() {
             Submit.Text=Submit.AccessibleName=busy?"正在连接…":Address.Text==previousAddress?"重新连接":"连接并保存";
@@ -58,6 +60,7 @@ namespace TracingLight {
         internal void ShowMessage(string text,bool checking,bool canReturn) {
             message=text;
             busy=checking;
+            progress.Visible=busy;
             if (checking) previousAddress=Address.Text;
             Address.ReadOnly=busy;
             Submit.Enabled=LocalButton.Enabled=Back.Enabled=!busy;
@@ -90,6 +93,7 @@ namespace TracingLight {
             Back.SetBounds(ScalePx(36),ScalePx(304),ScalePx(82),ScalePx(44));
             LocalButton.SetBounds(ScalePx(174),ScalePx(304),ScalePx(142),ScalePx(44));
             Submit.SetBounds(ScalePx(328),ScalePx(304),ScalePx(164),ScalePx(44));
+            progress.SetBounds(ScalePx(36),ScalePx(366),ScalePx(456),ScalePx(5));
         }
         void Draw(Graphics g,string text,int x,int y,int height,float pt,bool bold,Color color) {
             using (var font=new Font(Font.FontFamily,pt,bold?FontStyle.Bold:FontStyle.Regular)) {
