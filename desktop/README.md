@@ -6,7 +6,11 @@
 
 安装版应用数据保存在 `%LOCALAPPDATA%\TracingLight\DesktopRelease`。只有开发版会尝试从项目目录启动服务。退出程序时可选择收进托盘。
 
-## 同一台电脑运行客户端和教学服务
+## 云端版
+
+云端版默认打开 `https://m9zkhbptgd.coze.site/`，使用独立的登录状态和服务地址设置。按 `Ctrl+,` 或从托盘打开「服务地址」，可绑定其他受信任的溯光 HTTPS 域名。使用 `pwsh -NoProfile -File desktop/build.ps1 -Cloud` 构建。将输出目录完整复制或解压后双击「溯光云端版.exe」。目标机需要 Windows x64、.NET Framework 4.8 和 WebView2 Evergreen。
+
+## 同机部署
 
 先用 `setup.bat` 完成本机部署，安装客户端或构建开发版后，使用 PowerShell 7 执行 `./desktop/shortcuts.ps1`。仅在演示环境加 `-Demo`。两个快捷方式调用项目目录中的 `desktop/launch.ps1`，依赖本机 Node.js 和生产构建，无需 Docker。移动项目或更换 PowerShell 路径后需重新创建快捷方式。
 

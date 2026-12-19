@@ -1,13 +1,13 @@
 # Build with PowerShell 7 and the .NET Framework tools included with Windows.
 [CmdletBinding()]
-param([switch]$Shortcut,[switch]$Smoke,[switch]$Release)
+param([switch]$Shortcut,[switch]$Smoke,[switch]$Release,[switch]$Cloud)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $bin = Join-Path $PSScriptRoot 'bin'
 $cache = Join-Path $root 'data/cache/windows-sdk'
-if ($Release) {
-    if ($Smoke -or $Shortcut) { throw '发行包请单独使用 -Release。' }
-    $bin = Join-Path $PSScriptRoot 'release/bin'
+if ($Release -or $Cloud) {
+    if ($Smoke -or $Shortcut -or ($Release -and $Cloud)) { throw '请单独使用 -Release 或 -Cloud。' }
+    $bin = if ($Cloud) { Join-Path $cache 'cloud-client' } else { Join-Path $PSScriptRoot 'release/bin' }
 }
 if ($Smoke) {
     if ($Shortcut) { throw '测试包不创建桌面快捷方式。' }
@@ -17,9 +17,10 @@ $version = '1.0.3650.58'
 $hash = '911a472128c82ac8baa0c486c23342cc9dd6e7dc50d754e676726642ca065c60'
 $package = Join-Path $cache "webview2-$version.nupkg"
 $compiler = Join-Path $env:windir 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$exe = Join-Path $bin '溯光 TracingLight.exe'
+$name = if ($Cloud) { '溯光云端版.exe' } else { '溯光 TracingLight.exe' }
+$exe = Join-Path $bin $name
 if (!(Test-Path -LiteralPath $compiler)) { throw '需要 Windows x64 与 .NET Framework 4.8。' }
-if (Get-Process -Name '溯光 TracingLight' -ErrorAction SilentlyContinue | Where-Object Path -EQ $exe) { throw '请先关闭溯光桌面窗口。' }
+if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($name)) -ErrorAction SilentlyContinue | Where-Object Path -EQ $exe) { throw '请先关闭溯光桌面窗口。' }
 New-Item -ItemType Directory -Force -Path $bin,$cache | Out-Null
 if (!(Test-Path -LiteralPath $package)) {
     Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" -OutFile $package
@@ -88,6 +89,7 @@ try {
 } finally { $writer.Dispose(); $logo.Dispose() }
 $sources = @('/reference:System.Web.Extensions.dll',"$PSScriptRoot\Window.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Tray.cs","$PSScriptRoot\Exam.cs")
 if ($Release) { $sources += @('/define:RELEASE',"$PSScriptRoot\Connection.cs") }
+if ($Cloud) { $sources += @('/define:RELEASE,CLOUD',"$PSScriptRoot\Connection.cs") }
 if ($Smoke) { $sources += @('/main:TracingLight.Smoke',"$root\tests\windows-shell-smoke.cs","$root\tests\windows-exam-smoke.cs") }
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 "/out:$exe" "/win32icon:$ico" "/win32manifest:$PSScriptRoot\app.manifest" "/resource:$PSScriptRoot\window.js,window.js" /reference:System.Net.Http.dll "/reference:$bin\Microsoft.Web.WebView2.Core.dll" "/reference:$bin\Microsoft.Web.WebView2.WinForms.dll" @sources
 if ($LASTEXITCODE) { throw '编译桌面端失败。' }

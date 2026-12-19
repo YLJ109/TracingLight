@@ -19,7 +19,7 @@ namespace TracingLight {
         internal readonly TextBox Address=new TextBox { BorderStyle=BorderStyle.None, MaxLength=300,
             AccessibleName="服务地址", ForeColor=Ink, TabIndex=0 };
         internal readonly Button Submit=ActionButton("连接服务",true,1);
-        internal readonly Button LocalButton=ActionButton("使用本机服务",false,2);
+        internal readonly Button LocalButton=ActionButton(ServiceAddress.DefaultAction,false,2);
         internal readonly Button Back=ActionButton("返回",false,3);
         readonly Icon logo;
         readonly ProgressBar progress=new ProgressBar { Style=ProgressBarStyle.Marquee, MarqueeAnimationSpeed=28,
@@ -109,7 +109,7 @@ namespace TracingLight {
             g.DrawIcon(logo,new Rectangle(ScalePx(35),ScalePx(30),ScalePx(36),ScalePx(36)));
             Draw(g,"溯光  TracingLight",79,28,40,12,true,Ink);
             Draw(g,"连接教学平台",34,76,44,19,true,Ink);
-            Draw(g,"使用学校提供的 HTTPS 地址，或连接已启动的本机服务。",35,120,28,10,false,Muted);
+            Draw(g,ServiceAddress.HelpText,35,120,28,10,false,Muted);
             Draw(g,"服务地址",35,156,26,10,true,Ink);
             using (var path=Rounded(new Rectangle(ScalePx(36),ScalePx(190),ScalePx(456),ScalePx(48)),ScalePx(10)))
             using (var pen=new Pen(Address.Focused?Teal:Color.FromArgb(178,205,202),Address.Focused?2:1))
@@ -119,16 +119,29 @@ namespace TracingLight {
     }
 
     static class ServiceAddress {
+#if CLOUD
+        const string ProfileDirectory="DesktopCloud";
+        internal const string DefaultOrigin="https://m9zkhbptgd.coze.site";
+        internal const string DefaultAction="使用默认云端";
+        internal const string HelpText="使用默认云端服务，或填写其他溯光 HTTPS 地址。";
+#else
+        const string ProfileDirectory="DesktopRelease";
+        internal const string DefaultOrigin=Desktop.LocalService;
+        internal const string DefaultAction="使用本机服务";
+        internal const string HelpText="使用学校提供的 HTTPS 地址，或连接已启动的本机服务。";
+#endif
         static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TracingLight","DesktopRelease");
+            "TracingLight",ProfileDirectory);
         static readonly string Config=Path.Combine(Root,"service.txt");
         internal static bool TryParse(string value,out string origin) {
             origin=null;
             string raw=(value??"").Trim();
+#if !CLOUD
             if (raw==Desktop.LocalService || raw==Desktop.LocalService+"/") {
                 origin=Desktop.LocalService;
                 return true;
             }
+#endif
             Uri uri;
             if (raw.Length>300 || !Regex.IsMatch(raw,@"\Ahttps://(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::[0-9]{1,5})?/?\z",
                 RegexOptions.IgnoreCase|RegexOptions.CultureInvariant) ||
@@ -151,7 +164,7 @@ namespace TracingLight {
             }
         }
         internal static string Read() {
-            if (!File.Exists(Config)) return Desktop.LocalService;
+            if (!File.Exists(Config)) return DefaultOrigin;
             string origin;
             if (new FileInfo(Config).Length>1024 || !TryParse(File.ReadAllText(Config),out origin))
                 throw new ApplicationException("已保存的地址无效，请重新设置。");
@@ -197,7 +210,7 @@ namespace TracingLight {
             connection=new ConnectionCard(Icon);
             Controls.Add(connection);
             connection.Submit.Click+=(s,e)=>Connect();
-            connection.LocalButton.Click+=(s,e)=>{ connection.Address.Text=LocalService; Connect(); };
+            connection.LocalButton.Click+=(s,e)=>{ connection.Address.Text=ServiceAddress.DefaultOrigin; Connect(); };
             connection.Back.Click+=(s,e)=>ReturnToPage();
             var settings=new ToolStripMenuItem("服务地址") { ShortcutKeyDisplayString="Ctrl+," };
             settings.Click+=(s,e)=>{ RestoreWindow(); ChangeService(); };

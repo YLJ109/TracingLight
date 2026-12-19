@@ -25,7 +25,12 @@ namespace TracingLight {
 #if RELEASE
             // Do not inherit a shared profile path from a developer or test session.
             Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER",null);
+#if CLOUD
+            ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+            Run(@"Local\TracingLight.Desktop.Cloud");
+#else
             Run(@"Local\TracingLight.Desktop.Release");
+#endif
 #else
             Run(@"Local\TracingLight.Desktop.5000");
 #endif
@@ -87,6 +92,9 @@ namespace TracingLight {
         string home = "/";
         public Desktop(string origin=LocalService) {
             Origin=origin;
+#if CLOUD
+            Text="溯光云端版";
+#endif
             Controls.AddRange(new Control[]{web,status,retry,actions,loading});
             foreach (string label in new[]{"最小化","最大化","关闭"}) {
                 var button = new Button { FlatStyle=FlatStyle.Flat, AccessibleName=label, Margin=Padding.Empty,
