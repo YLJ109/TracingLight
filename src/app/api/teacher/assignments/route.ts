@@ -40,8 +40,8 @@ export async function GET(request: NextRequest) {
       .orderBy(desc(assignment.created_at))
       .execute();
     const questionIds=[...new Set(assignments.flatMap(row=>row.question_ids as number[]))];
-    const labIds=new Set(questionIds.length?db.select({id:question.id}).from(question)
-      .where(and(inArray(question.id,questionIds),eq(question.question_type,'attachment'))).all().map(row=>row.id):[]);
+    const labIds=new Set(questionIds.length?db.select({id:question.id, question_type:question.question_type, source:question.source, options:question.options}).from(question)
+      .where(and(inArray(question.id,questionIds),eq(question.question_type,'attachment'))).all().filter(isLabReportQuestion).map(row=>row.id):[]);
 
     // Get all students (filtered by class)
     // 跨租户隔离：仅当前教师授课班级下的学生
@@ -296,3 +296,4 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: '创建作业失败' }, { status: 500 });
   }
 }
+import { isLabReportQuestion } from '@/lib/assignment-kind';

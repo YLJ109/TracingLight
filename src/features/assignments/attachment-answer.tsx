@@ -145,12 +145,12 @@ export function AttachmentAnswerEditor({value,onChange,disabled,template,templat
   </div>;
 }
 
-export function AttachmentReadView({value}:{value:string}) {
+export function AttachmentReadView({value,heading='提交的报告与附件'}:{value:string;heading?:string}) {
   const {files,template}=readValue(value);
   const entries=fields.filter(([key])=>template[key]?.trim());
   if (!files.length&&!entries.length) return <p className="text-sm text-muted-foreground"><UiLabel>未提交实验报告</UiLabel></p>;
   return <div className="space-y-3">
-    {!!files.length&&<section className="space-y-2"><h3 className="text-sm font-semibold"><UiLabel>提交的报告与附件</UiLabel></h3><FileList files={files}/></section>}
+    {!!files.length&&<section className="space-y-2"><h3 className="text-sm font-semibold"><UiLabel>{heading}</UiLabel></h3><FileList files={files}/></section>}
     {!!entries.length&&<dl className="divide-y rounded-xl border bg-card px-4">
       {entries.map(([key,label])=><div key={key} className="space-y-1 py-3"><dt className="text-sm font-semibold"><UiLabel>{label}</UiLabel></dt>
         <dd className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">{template[key]}</dd></div>)}

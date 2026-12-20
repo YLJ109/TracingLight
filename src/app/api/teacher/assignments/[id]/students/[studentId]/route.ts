@@ -5,6 +5,8 @@ import { requireAuth } from '@/lib/server-auth';
 import { eq, inArray, and } from 'drizzle-orm';
 import { assignment, question, knowledgePoint, answer, gradingTask, user, course } from '@/storage/database/shared/schema';
 import { canGradeRoster } from '@/lib/teacher-scope';
+import { isArchivedCoursework } from '@/lib/assignment-kind';
+import { readArchivedCoursework } from '@/services/archived-coursework';
 
 export async function GET(
   request: NextRequest,
@@ -141,6 +143,11 @@ export async function GET(
       0
     );
     const gradedCount = latestGradings.length;
+    const original = questions.length===1 && isArchivedCoursework(questions[0]) ? details[0].answer : null;
+    const archive = original?.is_submitted ? {
+      questions: await readArchivedCoursework(original.student_answer,studentIdNum),
+      original: original.student_answer,
+    } : null;
 
     return NextResponse.json({
       success: true,
@@ -148,6 +155,7 @@ export async function GET(
         assignment: assignmentWithCourse,
         student,
         details,
+        archive,
         summary: {
           totalScore,
           fullScore: asgn.total_score,

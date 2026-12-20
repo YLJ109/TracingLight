@@ -6,6 +6,7 @@ import { assignmentAttachmentFile, assignmentAttachmentOwner, attachmentPathPref
 
 export type DocumentBlock = { heading?: string; text?: string; rows?: string[][] };
 export type DocumentPreviewData = {
+  texts?: string[];
   blocks?: DocumentBlock[];
   slides?: { index: number; texts: string[] }[];
   sheets?: { index: number; rows: { address: string; value: string }[][] }[];
@@ -32,11 +33,11 @@ function officePreview(bytes: Buffer, kind: string): Promise<DocumentPreviewData
   });
 }
 
-export async function readDocumentPreview(filename: string): Promise<DocumentPreviewData> {
+export async function readDocumentPreview(filename: string, purpose?:'archived-coursework'): Promise<DocumentPreviewData> {
   if ((await stat(filename)).size > fileLimit) throw new Error('附件过大');
   const ext = extname(filename).toLowerCase();
   const bytes = await readFile(filename);
-  if (officeTypes.has(ext)) return officePreview(bytes, ext.slice(1));
+  if (officeTypes.has(ext)) return officePreview(bytes, ext==='.docx' && purpose==='archived-coursework' ? 'docx-coursework' : ext.slice(1));
   if (ext === '.pdf') {
     const { PDFParse } = await import('pdf-parse');
     const parser = new PDFParse({ data: new Uint8Array(bytes), stopAtErrors: true });

@@ -14,7 +14,7 @@ export interface QuestionDetail {
     id: number;
     content: string;
     question_type: string;
-    options: string[] | null;
+    options: unknown;
     answer: string;
     default_score: number;
     knowledge_point: { name: string } | null;
@@ -38,7 +38,7 @@ export interface QuestionDetail {
   } | null;
 }
 
-export function QuestionReview({detail,idx}:{detail:QuestionDetail;idx:number}) {
+export function QuestionReview({detail,idx,archive}:{detail:QuestionDetail;idx:number;archive?:{score:number|null}}) {
   const uiText=useUiText();
   const q = detail.question;
   const a = detail.answer;
@@ -77,7 +77,7 @@ export function QuestionReview({detail,idx}:{detail:QuestionDetail;idx:number}) 
               })()}
 
           <span className="ml-auto inline-flex items-center gap-2 whitespace-nowrap tabular-nums">
-            {grade && mark ? <>
+            {archive ? archive.score!=null && <span><UiLabel>原得分</UiLabel> <strong>{formatScore(archive.score)}</strong></span> : grade && mark ? <>
               <span className={'rounded px-2 py-1 text-xs '+mark.tile}><UiLabel>{mark.label}</UiLabel></span>
               <strong className="text-lg">{formatScore(score)}</strong>
               <span className="text-muted-foreground">/ {formatScore(grade.full_score)}</span>
@@ -96,6 +96,10 @@ export function QuestionReview({detail,idx}:{detail:QuestionDetail;idx:number}) 
           {q.question_type==='attachment' ? <AttachmentReadView value={a?.student_answer || ''}/> :
             <div className="rounded-lg bg-muted p-3 text-sm font-medium"><RichContentView content={a?.student_answer || '未作答'}/></div>}
         </section>
+        {archive&&q.answer.trim()&&<section className="space-y-2 border-t pt-3 text-sm">
+          <h3 className="text-xs font-medium text-muted-foreground"><UiLabel>参考答案</UiLabel></h3>
+          <RichContent content={q.answer}/>
+        </section>}
         {!!grade?.annotations?.length && <section className="space-y-2 border-t pt-3 text-sm">
           <h3 className="font-medium"><UiLabel>{objective?'判分依据':'AI 批改详情'}</UiLabel></h3>
           {grade.annotations.map((ann,i)=><div key={i} className="flex items-start gap-3">
@@ -106,7 +110,7 @@ export function QuestionReview({detail,idx}:{detail:QuestionDetail;idx:number}) 
             {ann.point_deduction>0 && <span className="shrink-0 text-xs font-medium text-error"><UiLabel>扣</UiLabel> {formatScore(ann.point_deduction)} <UiLabel>分</UiLabel></span>}
           </div>)}
         </section>}
-        {!objective && <ScoreDimensions scores={grade?.dimension_scores}/>}
+        {!archive && !objective && <ScoreDimensions scores={grade?.dimension_scores}/>}
       </CardContent>
     </Card>
   );

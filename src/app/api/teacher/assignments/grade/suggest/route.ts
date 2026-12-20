@@ -8,6 +8,7 @@ import { assignment, gradingTask, knowledgePoint, question } from '@/storage/dat
 import { currentReviewAnswer } from '@/services/grade-review';
 import { computeGrade, getActiveGradingRules } from '@/services/grading.service';
 import { gradingReviewRevision } from '@/services/grading-version';
+import { isLabReportQuestion } from '@/lib/assignment-kind';
 
 const conflict = () => NextResponse.json({ error: '答卷或评分已变化，请刷新后重试' }, { status: 409 });
 
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
     if (!submitted) return conflict();
 
     const report = db.select().from(question).where(eq(question.id, task.question_id)).get();
-    if (report?.question_type !== 'attachment' || report.course_id !== work.course_id ||
+    if (!report || !isLabReportQuestion(report) || report.course_id !== work.course_id ||
         !(work.question_ids as number[]).includes(report.id)) {
       return NextResponse.json({ error: '此操作只适用于实验报告' }, { status: 400 });
     }

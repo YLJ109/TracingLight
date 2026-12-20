@@ -22,11 +22,13 @@ import { StudentQueue, type QueueEntry } from './student-queue';
 import { BackButton } from '@/components/ui/back-button';
 import { isObjectiveType } from '@/lib/objective-grading';
 import { toast } from 'sonner';
+import { ArchivedWorkView, type ArchivedWork } from '@/features/assignments/archived-work';
 
 interface GradingData {
   assignment: { id: number; title: string; total_score: number; course: { name: string } };
   student: { id: number; real_name: string; student_level: string };
   details: QuestionDetail[];
+  archive?: ArchivedWork | null;
   summary: { totalScore: number; fullScore: number; gradedCount: number; totalCount: number };
 }
 
@@ -337,6 +339,16 @@ export function ReviewWorkspace({id}:{id:string}) {
   </div>;
 
   const {student,details,summary}=data;
+  if(data.archive)return <div className="space-y-4">
+    {header}
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3">
+      <h2 className="font-semibold">{data.assignment.title}</h2>
+      <ChoiceField label={uiText("选择学生")} value={studentId}
+        options={nav.queue.map(row=>({value:String(row.studentId),label:row.studentName}))} onChange={v=>goToStudent(Number(v))}/>
+      <span className="ml-auto text-sm tabular-nums"><UiLabel>原成绩</UiLabel> {fmt(summary.totalScore)} / {fmt(summary.fullScore)}</span>
+    </div>
+    <ArchivedWorkView archive={data.archive} key={student.id}/>
+  </div>;
   const pos=nav.queue.findIndex(row=>row.studentId===student.id);
   const submitted=details.some(d=>d.answer?.is_submitted);
   const confirmed=details.filter(d=>d.grading?.teacher_override_score!=null||d.grading?.pending_review).length;

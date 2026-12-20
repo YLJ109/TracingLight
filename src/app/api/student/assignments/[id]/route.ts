@@ -5,6 +5,8 @@ import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { assignment, question, answer, gradingTask, course } from '@/storage/database/shared/schema';
 import { eq, and, inArray } from 'drizzle-orm';
+import { isArchivedCoursework } from '@/lib/assignment-kind';
+import { readArchivedCoursework } from '@/services/archived-coursework';
 
 // GET /api/student/assignments/[id] - 获取学生作业详情（含题目和作答）
 export async function GET(
@@ -102,6 +104,12 @@ export async function GET(
     }));
 
     const returnComment = studentAnswers.find((a) => a.returned)?.return_comment || null;
+    const archived = questions.length===1 && isArchivedCoursework(questions[0]);
+    const original = archived ? answerMap.get(questions[0].id)?.student_answer ?? null : null;
+    const archive = archived && result.submitted ? {
+      original: gradesPublished ? original : null,
+      questions: (await readArchivedCoursework(original,sid)).map(row=>gradesPublished ? row : {...row,reference:'',score:null}),
+    } : null;
 
     return NextResponse.json({
       success: true,
@@ -110,6 +118,7 @@ export async function GET(
         student_id: sid,
         course: courseData ? { name: courseData.name } : null,
         questions: questionsWithAnswers,
+        archive,
         my_score: gradesPublished ? result.score : null,
         grades_published: gradesPublished,
         is_submitted: result.submitted,

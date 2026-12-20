@@ -107,7 +107,7 @@ def extract_pptx(blob: bytes):
         return {'slides': slides}
 
 
-def extract_docx(blob: bytes):
+def extract_docx(blob: bytes, coursework: bool = False):
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         names = z.namelist()
         if len(names) > MAX_ENTRIES:
@@ -118,15 +118,20 @@ def extract_docx(blob: bytes):
         texts = []
         blocks = []
         total = 0
+        text_limit = 180000 if coursework else MAX_TEXT
         # 识别实验报告常见小标题（一、二、… / 实验目的 / 实验结果与分析 等）作为分级标题。
         heading_re = re.compile(r'^(?:[一二三四五六七八九十]+[、.．]|\d+[、.．]|实验[目的原理仪器内容步骤结果分析心得结]+)')
         word = f'{{{W}}}'
 
         def paragraph_text(para):
             nonlocal total
-            if total >= MAX_TEXT:
+            if total >= text_limit:
                 return ''
-            line = ''.join(node.text or '' for node in para.iter(word + 't')).strip()[:MAX_TEXT - total]
+            raw = ''.join(node.text or '' for node in para.iter(word + 't')).strip()
+            limit = min(5000, text_limit - total) if coursework else text_limit - total
+            line = raw[:limit]
+            if coursework and len(raw) > limit:
+                line = line[:-1] + '…'
             if line:
                 texts.append(line)
                 total += len(line)
@@ -134,7 +139,7 @@ def extract_docx(blob: bytes):
 
         def visit(parent):
             for node in parent:
-                if total >= MAX_TEXT:
+                if total >= text_limit:
                     return
                 if node.tag == word + 'p':
                     line = paragraph_text(node)
@@ -151,13 +156,19 @@ def extract_docx(blob: bytes):
                                  for cell in row.findall(word + 'tc')]
                         if any(cells):
                             rows.append(cells)
-                        if total >= MAX_TEXT:
+                        if total >= text_limit:
                             break
                     if rows:
                         blocks.append({'rows': rows})
                 else:
                     visit(node)
 
+        if coursework:
+            for para in root.iter(word + 'p'):
+                if total >= text_limit:
+                    break
+                paragraph_text(para)
+            return {'texts': texts}
         visit(root)
         return {'texts': texts, 'blocks': blocks}
 
@@ -170,7 +181,10 @@ def main():
             raise ValueError('file too large')
         if not zipfile.is_zipfile(io.BytesIO(blob)):
             raise ValueError('not an ooxml zip')
-        result = {'docx': extract_docx, 'pptx': extract_pptx, 'xlsx': extract_xlsx}[kind](blob)
+        if kind == 'docx-coursework':
+            result = extract_docx(blob, coursework=True)
+        else:
+            result = {'docx': extract_docx, 'pptx': extract_pptx, 'xlsx': extract_xlsx}[kind](blob)
     except Exception as exc:  # noqa: BLE001 - graceful fallback, message is generic
         result = ({'texts': [], 'blocks': []} if kind == 'docx' else {'slides': []})
         result['error'] = 'preview failed'

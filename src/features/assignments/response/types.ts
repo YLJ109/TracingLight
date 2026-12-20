@@ -30,6 +30,7 @@ export interface AnswerDetail {
 }
 
 export interface AssignmentDetail {
+  archive?: ArchivedWork | null;
   question_scores?: Record<number,number> | null;
   student_id: number;
   id: number;
@@ -63,3 +64,4 @@ export interface ReceivedPeerReview {
 }
 
 export type Grading = NonNullable<AnswerDetail['grading']>;
+import type { ArchivedWork } from '@/features/assignments/archived-work';

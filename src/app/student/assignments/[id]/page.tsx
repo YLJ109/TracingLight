@@ -16,6 +16,7 @@ import { QuestionCard } from '@/features/assignments/response/question-card';
 import { AnswerNavigator } from '@/features/assignments/response/answer-navigator';
 import { Results } from '@/features/assignments/response/results';
 import type { Grading } from '@/features/assignments/response/types';
+import { ArchivedWorkView } from '@/features/assignments/archived-work';
 
 function jump(id:number) {
   requestAnimationFrame(()=>{
@@ -55,6 +56,14 @@ function AssignmentWorkspace({assignmentId,redo}:{assignmentId:string;redo:boole
     );
   }
 
+  if(detail.archive)return <PageFrame>
+    <header className="flex flex-wrap items-center gap-3">
+      <BackButton/>
+      <h1 className="flex-1 text-lg font-semibold">{detail.title}</h1>
+      {detail.my_score!=null&&<span className="text-sm tabular-nums"><UiLabel>原成绩</UiLabel> {formatScore(detail.my_score)} / {formatScore(detail.total_score)}</span>}
+    </header>
+    <ArchivedWorkView archive={detail.archive}/>
+  </PageFrame>;
   const expired = (detail.status === 'closed' && !redoMode && !detail.allow_resubmit) || (!redoMode && !detail.allow_resubmit && Date.parse(detail.end_time) < now);
   const notStarted = Date.parse(detail.start_time) > now;
   const locked = expired || notStarted || (detail.returned && !redoMode) ||
