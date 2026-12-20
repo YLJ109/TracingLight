@@ -1,3 +1,4 @@
+import RichContent from '@/components/rich-content';
 import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
 import { useState } from 'react';
 import Link from 'next/link';
@@ -101,7 +102,7 @@ export function QuestionPreview({generation,courses,knowledgePoints,creating}:Ca
               <Button className="ml-auto size-8" variant="ghost" size="icon" aria-label={uiText("复制题目")} title={uiText("复制题目")} onClick={()=>copy(q)}><Copy/></Button>
               <Button className="size-8 hover:text-destructive" variant="ghost" size="icon" aria-label={uiText("移除候选题")} title={uiText("移除候选题")} disabled={busy} onClick={()=>remove(i)}><Trash2/></Button>
             </div>
-            <p className="whitespace-pre-wrap text-sm font-medium leading-6 [overflow-wrap:anywhere]">{q.content}</p>
+            <RichContent content={q.content} className="text-sm font-medium leading-6" />
             {checks[i]&&<p className="text-sm text-amber-800">{checks[i]}<UiLabel>，请核对后入库</UiLabel></p>}
             <Solution question={q}/>
           </li>)}

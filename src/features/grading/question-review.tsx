@@ -1,3 +1,4 @@
+import RichContent from '@/components/rich-content';
 import { Label as UiLabel, useUiText } from '@/i18n/locale';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -83,7 +84,7 @@ export function QuestionReview({detail,idx}:{detail:QuestionDetail;idx:number}) 
             </> : <span className="text-muted-foreground"><UiLabel>待批 ·</UiLabel> {q.default_score} <UiLabel>分</UiLabel></span>}
           </span>
         </header>
-        <p className="whitespace-pre-wrap text-[15px] font-medium leading-6">{q.content}</p>
+        <RichContent content={q.content} className="text-[15px] font-medium leading-6" />
         {!!options.length && <ul className="grid gap-2 sm:grid-cols-2">
           {options.map(({key,text})=><li key={key} className="flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-sm">
             <span className="font-semibold text-muted-foreground">{key}</span>

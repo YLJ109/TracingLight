@@ -1,3 +1,4 @@
+import RichContent from '@/components/rich-content';
 import { Label as UiLabel, useUiText } from '@/i18n/locale';
 import dynamic from 'next/dynamic';
 import { Card, CardContent } from '@/components/ui/card';
@@ -138,7 +139,7 @@ export function ExamPaper({session,data}:{session:ExamSession;data:TakeData}){
                                 <Flag className="w-3.5 h-3.5" /><UiLabel>{marked[q.id] ? '已标记' : '标记'}</UiLabel>
                               </button>
                             </div>
-                            <p className="text-sm text-foreground whitespace-pre-wrap [overflow-wrap:anywhere] mb-4 leading-relaxed">{q.content}</p>
+                            <div className="mb-4"><RichContent content={q.content} className="text-sm text-foreground leading-relaxed" /></div>
                             {q.question_type === 'fill_blank' ? (
                               <input
                                 className="w-full p-2.5 rounded-lg border border-slate-200 text-sm focus:border-primary focus:ring-2 focus:ring-primary/15 outline-none"

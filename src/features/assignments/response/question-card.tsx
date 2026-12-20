@@ -1,3 +1,4 @@
+import RichContent from '@/components/rich-content';
 import { Label as UiLabel, useUiText } from '@/i18n/locale';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import RichAnswer from '@/components/rich-answer';
@@ -92,7 +93,7 @@ export function QuestionCard({number,peers,...props}: EditorProps & {number:numb
         {q.knowledge_point && <span className="min-w-0 max-w-[40%] truncate border-l pl-3" title={q.knowledge_point.name}>{q.knowledge_point.name}</span>}
         <span className="ml-auto font-medium tabular-nums">{grade?.full_score??q.default_score}<UiLabel>分</UiLabel></span>
       </header>
-      <p className="whitespace-pre-wrap text-[15px] font-medium leading-6" id={'prompt-'+q.id}>{q.content}</p>
+      <div id={'prompt-'+q.id}><RichContent content={q.content} className="text-[15px] font-medium leading-6" /></div>
       <ResponseEditor {...props}/>
       {grade && <Feedback q={q} grade={grade} peers={peers}/>}
     </CardContent>
