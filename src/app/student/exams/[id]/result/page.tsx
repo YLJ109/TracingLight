@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
 import { SetActiveNav } from '@/components/app-shell';
-import RichContentView from '@/components/rich-content-view';
+import { ReviewContent } from '@/features/exams/review-content';
 import { formatDateTime } from '@/lib/date';
 import { questionTypeLabel } from '@/lib/labels';
 import { CheckCircle2, XCircle, MessageSquare } from 'lucide-react';
@@ -200,16 +200,17 @@ export default function ExamResultPage() {
                     {!QOPT.has(q.question_type) && (
                       <div className="space-y-1.5 text-sm">
                         <p className="text-muted-foreground"><UiLabel>你的作答：</UiLabel></p>
-                        <div className="p-3 rounded-lg bg-slate-50 text-foreground"><RichContentView content={it.student_answer} /></div>
+                        <div className="p-3 rounded-lg bg-slate-50 text-foreground"><ReviewContent type={q.question_type} value={it.student_answer} /></div>
                       </div>
                     )}
 
                     {/* 主观题 AI 解析 + 维度分 + 薄弱知识点 */}
                     {!QOPT.has(q.question_type) && g?.overall_comment && (
                       <div className="mt-2 p-3 rounded-lg bg-indigo-50 text-sm space-y-2">
-                        <p className="text-indigo-700"><span className="font-medium"><UiLabel>AI 解析与评语：</UiLabel></span>{g.overall_comment}</p>
+                        <p className="text-indigo-700"><span className="font-medium"><UiLabel>{g.teacher_override_score != null ? '复核评语：' : 'AI 解析与评语：'}</UiLabel></span>{g.overall_comment}</p>
                         {g.dimension_scores && Object.keys(g.dimension_scores).length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
+                            {g.teacher_override_score != null && <span className="text-xs text-slate-600"><UiLabel>AI 初评分项</UiLabel></span>}
                             {Object.entries(g.dimension_scores).map(([k, v]) => (
                               <span key={k} className="bg-white/80 rounded-md px-2 py-0.5 text-xs text-slate-600">{DIM_LABEL[k] || k} {v}<UiLabel>分</UiLabel></span>
                             ))}
@@ -226,7 +227,7 @@ export default function ExamResultPage() {
                       <div className="mt-2 p-3 rounded-lg bg-sky-50 text-sm text-slate-600"><span className="font-medium text-sky-700"><UiLabel>解析：</UiLabel></span>{q.analysis}</div>
                     )}
                     {!QOPT.has(q.question_type) && q.answer && graded && !correct && (
-                      <div className="mt-2 p-3 rounded-lg bg-emerald-50 text-sm text-emerald-700"><span className="font-medium"><UiLabel>参考答案：</UiLabel></span>{q.answer}</div>
+                      <div className="mt-2 p-3 rounded-lg bg-emerald-50 text-sm text-emerald-700"><span className="font-medium"><UiLabel>参考答案：</UiLabel></span><ReviewContent type={q.question_type} value={q.answer} reference /></div>
                     )}
 
                     {/* 申诉入口 */}

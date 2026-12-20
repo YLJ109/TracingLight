@@ -94,21 +94,21 @@ export async function GET(
       };
     }
 
+    const archived = questions.length===1 && isArchivedCoursework(questions[0]);
     const questionsWithAnswers = questions.map((q) => ({
       // 合并发布门控：成绩未发布时向学生隐藏参考答案(answer)与解析(analysis)，避免泄露
       ...(gradesPublished ? q : { ...q, answer: null, analysis: null }),
-      student_answer: answerMap.get(q.id)?.student_answer || null,
+      student_answer: archived && !gradesPublished ? null : answerMap.get(q.id)?.student_answer || null,
       is_submitted: answerMap.get(q.id)?.is_submitted || false,
       submitted_at: answerMap.get(q.id)?.submitted_at || null,
       grading: publishedGrade(q.id),
     }));
 
     const returnComment = studentAnswers.find((a) => a.returned)?.return_comment || null;
-    const archived = questions.length===1 && isArchivedCoursework(questions[0]);
     const original = archived ? answerMap.get(questions[0].id)?.student_answer ?? null : null;
     const archive = archived && result.submitted ? {
       original: gradesPublished ? original : null,
-      questions: (await readArchivedCoursework(original,sid)).map(row=>gradesPublished ? row : {...row,reference:'',score:null}),
+      questions: gradesPublished ? await readArchivedCoursework(original,sid) : [],
     } : null;
 
     return NextResponse.json({
@@ -126,7 +126,7 @@ export async function GET(
         return_comment: returnComment,
         answers: studentAnswers.map((a) => ({
           question_id: a.question_id,
-          student_answer: a.student_answer,
+          student_answer: archived && !gradesPublished ? null : a.student_answer,
           is_submitted: a.is_submitted,
           returned: a.returned,
           grading: publishedGrade(a.question_id),

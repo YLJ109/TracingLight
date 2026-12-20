@@ -9,6 +9,8 @@ import { QUESTION_TYPE_LABELS } from '@/lib/labels';
 import { questionOptions } from '@/features/assignments/question-options';
 import { AttachmentReadView } from '@/features/assignments/attachment-answer';
 import { formatScore, scoreStatus, ScoreDimensions } from './score-display';
+import type { ArchivedQuestion } from '@/lib/archived-question-parser';
+import { ArchiveText, ArchivedAnswer } from './archived-answer';
 export interface QuestionDetail {
   question: {
     id: number;
@@ -38,7 +40,7 @@ export interface QuestionDetail {
   } | null;
 }
 
-export function QuestionReview({detail,idx,archive}:{detail:QuestionDetail;idx:number;archive?:{score:number|null}}) {
+export function QuestionReview({detail,idx,archive}:{detail:QuestionDetail;idx:number;archive?:ArchivedQuestion}) {
   const uiText=useUiText();
   const q = detail.question;
   const a = detail.answer;
@@ -49,6 +51,8 @@ export function QuestionReview({detail,idx,archive}:{detail:QuestionDetail;idx:n
   const score=grade?.teacher_override_score ?? grade?.total_score ?? 0;
   const mark=grade ? scoreStatus(score,grade.full_score) : null;
   const options=q.question_type==='attachment'?[]:questionOptions(q.options);
+  const selection=archive ? a?.student_answer.trim().toUpperCase().replace(/[\s,，、;；]/g,'') : '';
+  const selected=selection && /^[A-H]+$/.test(selection) ? new Set(selection) : null;
   const objective=isObjectiveType(q.question_type);
 
   return (
@@ -84,21 +88,18 @@ export function QuestionReview({detail,idx,archive}:{detail:QuestionDetail;idx:n
             </> : <span className="text-muted-foreground"><UiLabel>待批 ·</UiLabel> {q.default_score} <UiLabel>分</UiLabel></span>}
           </span>
         </header>
-        <RichContent content={q.content} className="text-[15px] font-medium leading-6" />
+        {archive ? <div className="text-[15px] font-medium leading-6"><ArchiveText text={q.content}/></div>
+          : <RichContent content={q.content} className="text-[15px] font-medium leading-6" />}
         {!!options.length && <ul className="grid gap-2 sm:grid-cols-2">
-          {options.map(({key,text})=><li key={key} className="flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-sm">
-            <span className="font-semibold text-muted-foreground">{key}</span>
-            <span className="min-w-0 whitespace-pre-wrap"><UiLabel>{text}</UiLabel></span>
+          {options.map(({key,text})=><li key={key} className={'flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-sm '+(selected?.has(key)?'border-primary/50 bg-accent':'')}>
+            <span className={selected?.has(key)?'font-semibold text-primary':'font-semibold text-muted-foreground'}>{key}</span>
+            <span className="min-w-0 whitespace-pre-wrap">{archive ? <ArchiveText text={text}/> : <UiLabel>{text}</UiLabel>}</span>
           </li>)}
         </ul>}
-        <section className="min-w-0 space-y-2 border-t pt-4">
+        {archive ? <ArchivedAnswer item={archive}/> : <section className="min-w-0 space-y-2 border-t pt-4">
           <h3 className="text-xs font-medium text-muted-foreground"><UiLabel>学生作答</UiLabel></h3>
           {q.question_type==='attachment' ? <AttachmentReadView value={a?.student_answer || ''}/> :
             <div className="rounded-lg bg-muted p-3 text-sm font-medium"><RichContentView content={a?.student_answer || '未作答'}/></div>}
-        </section>
-        {archive&&q.answer.trim()&&<section className="space-y-2 border-t pt-3 text-sm">
-          <h3 className="text-xs font-medium text-muted-foreground"><UiLabel>参考答案</UiLabel></h3>
-          <RichContent content={q.answer}/>
         </section>}
         {!!grade?.annotations?.length && <section className="space-y-2 border-t pt-3 text-sm">
           <h3 className="font-medium"><UiLabel>{objective?'判分依据':'AI 批改详情'}</UiLabel></h3>

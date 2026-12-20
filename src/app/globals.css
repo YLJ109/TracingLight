@@ -308,7 +308,7 @@
 
 /* ─── 统一页面背景（消除 29 处硬编码底色漂移） ─── */
 .app-shell .page-surface {
-  scroll-padding-block: 1rem calc(6rem + env(safe-area-inset-bottom, 0px));
+  scroll-padding-block: 1rem;
 }
 
 /* ─── 统一卡片表面：一层语义，替代 33 种漂移组合 ─── */

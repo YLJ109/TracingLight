@@ -144,7 +144,7 @@ function TaskList({kind,placeholder,tasks,statuses,pageSize,error,loading,refres
           </h2>
           <span className={taskCount}>{rows.length}</span>
         </div>
-        <ul ref={anchor} className="grid scroll-mt-20 gap-2.5" aria-label={uiText(kind+'列表')}>
+        <ul ref={anchor} className="grid scroll-mt-20 gap-2.5 md:gap-2" aria-label={uiText(kind+'列表')}>
           {rows.slice((current-1)*pageSize,current*pageSize).map(item=>
             <TaskRow key={item.id} kind={kind} item={item} label={statuses[item.state]}/>)}
         </ul>

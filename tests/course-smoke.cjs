@@ -402,6 +402,10 @@ async function verifyMaps(teacher,student){
   await teacher.waitForTimeout(250);
   await student.goto('/student/knowledge-graph?course_id=1');
   await student.locator('main svg [role=button]').first().waitFor();
+  assert.equal(await student.getByRole('button',{name:'环图',exact:true}).getAttribute('aria-pressed'),'true');
+  await student.locator('main svg .main-g > circle').first().waitFor();
+  await student.getByRole('button',{name:'脉络',exact:true}).click();
+  await student.locator('main svg [data-node] rect').first().waitFor();
   for (const [key,page] of [['teacher',teacher],['student',student]]) {
     for(const [width,height] of [[1366,768],[390,844]]){
       await page.setViewportSize({width,height});

@@ -254,14 +254,14 @@ function CourseView({initialCourse}:{initialCourse:string}) {
   const busy=saving || adding || deleting;
   return (
     <div className="space-y-4">
-      <Toolbar>
+      <Toolbar className="max-md:grid max-md:grid-cols-2 max-md:[&_button]:min-h-11 max-md:[&_input]:h-11">
         <Select value={courseId} onValueChange={value=>{
           if(hasDirty && !window.confirm(localMessage('切换课程会放弃未保存的修改，继续吗？'))) return;
           setQuery('');
           setPage(1);
           setCourseId(value);
         }} disabled={loadingCourses || busy}>
-            <SelectTrigger className="w-full sm:w-60">
+            <SelectTrigger className="w-full max-md:col-span-2 md:w-60">
               <SelectValue placeholder={loadingCourses ? '加载课程中...' : '请选择课程'} />
             </SelectTrigger>
             <SelectContent>
@@ -270,10 +270,10 @@ function CourseView({initialCourse}:{initialCourse:string}) {
               ))}
             </SelectContent>
           </Select>
-        <SearchField placeholder={uiText("搜索材料标题或章节")} value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/>
+        <SearchField className="max-md:w-full max-md:col-span-2" placeholder={uiText("搜索材料标题或章节")} value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/>
         {query && <Button variant="ghost" onClick={()=>{setQuery('');setPage(1);}}><UiLabel>重置</UiLabel></Button>}
-        <span className="ml-auto text-sm text-muted-foreground"><UiLabel>{hasDirty?'有未保存的修改':''}</UiLabel></span>
-          <Button variant="outline" onClick={() => setAddOpen(true)} disabled={!courseId || busy || loadingMaterials || failed} className="gap-1.5">
+        <span className="ml-auto text-sm text-muted-foreground max-md:empty:hidden max-md:col-end-3"><UiLabel>{hasDirty?'有未保存的修改':''}</UiLabel></span>
+          <Button variant="outline" onClick={() => setAddOpen(true)} disabled={!courseId || busy || loadingMaterials || failed} className="gap-1.5 max-md:col-start-1">
             <Plus className="w-4 h-4" /> <UiLabel>添加材料</UiLabel>
           </Button>
           <Button onClick={handleSave} disabled={!hasDirty || busy} className="gap-1.5">
@@ -302,15 +302,15 @@ function CourseView({initialCourse}:{initialCourse:string}) {
                   return (
                     <div
                       key={m.id}
-                    className="flex flex-wrap items-center gap-3 px-4 py-3">
+                    className="flex flex-wrap items-center gap-3 px-4 py-3 max-sm:gap-2 max-sm:[&_button:not([role=switch])]:min-h-11">
                     <Input aria-label={uiText("材料标题")} disabled={busy} maxLength={200}
                         value={edit.title}
                         onChange={(e) => updateEdit(m.id, { title: e.target.value })}
-                    className="min-w-40 flex-1"
+                    className="min-w-0 flex-1 max-sm:basis-full max-sm:h-11 sm:min-w-40"
                         placeholder={uiText("材料标题")}
                       />
                       {m.chapter && (
-                        <Badge variant="outline" className="shrink-0 text-[11px]">
+                        <Badge variant="outline" className="max-w-full whitespace-normal break-all text-[11px]">
                           {m.chapter}
                         </Badge>
                       )}
@@ -327,7 +327,7 @@ function CourseView({initialCourse}:{initialCourse:string}) {
                           aria-label={uiText("必学标记")}
                         />
                       </div>
-                    <Button variant="ghost" size="sm" onClick={()=>setPreview(m)}><UiLabel>预览</UiLabel></Button>
+                    <Button variant="ghost" size="sm" className="max-sm:ml-auto" onClick={()=>setPreview(m)}><UiLabel>预览</UiLabel></Button>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
                           <Button

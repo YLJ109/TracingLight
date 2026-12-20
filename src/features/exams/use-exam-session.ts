@@ -12,6 +12,22 @@ import { groupQuestionsBySection } from '@/lib/question-order';
 import { sanitizeRichHTML } from '@/lib/rich-text';
 import { hasAnswer,isMultiQ,isSubjective,type TakeData,type RestoredAnswer,type FsCover,type ProctorConfig } from './take-types';
 
+function inExamFullscreen() {
+  // Embedded hosts own the outer window. Their exam guard requires DOM fullscreen.
+  const paper = document.fullscreenElement === document.documentElement;
+  if (document.querySelector('tl-caption') || /TracingLight(?:Desktop|Android)\//.test(navigator.userAgent)) return paper;
+  // A browser can acknowledge requestFullscreen before its actual window expands.
+  // F11 has the reverse property: display mode changes with no fullscreenElement.
+  const display = window.matchMedia('(display-mode: fullscreen)').matches;
+  if (!paper && !display) return false;
+  const { outerWidth, outerHeight, screen } = window;
+  const fillsScreen = Math.abs(outerWidth - screen.width) <= 2 && Math.abs(outerHeight - screen.height) <= 2;
+  // At non-default page zoom inner and outer pixels differ, but the aspect ratio
+  // of a fullscreen viewport stays the same. A normal toolbar changes that ratio.
+  return fillsScreen && (display ||
+    Math.abs(window.innerHeight - window.innerWidth * screen.height / screen.width) <= 3);
+}
+
 export function useExamSession(){
   const { id } = useParams() as { id: string };
   const router = useRouter();
@@ -173,17 +189,27 @@ export function useExamSession(){
   },[id,data,overLimit,pending,snapshot,revisionRef]);
   useExamGuard(!!data && !autoSubmitted,cfg,logEvent);
 
+  const acceptFullscreen = useCallback(()=>{
+    if (forcingRef.current || submittedRef.current || overLimit(feRef.current,switchRef.current)) return;
+    enteredFsRef.current=true;
+    setFsState('full');
+    setFsCover(null);
+  },[overLimit]);
+
   const enterFullscreen = useCallback(async()=>{
     if (forcingRef.current || submittedRef.current) return;
     try {
-      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
-      if (document.fullscreenElement) {
-        enteredFsRef.current=true;
-        setFsState('full');
-        setFsCover(null);
+      if (!inExamFullscreen() && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+      if (inExamFullscreen()) acceptFullscreen();
+      else if (document.fullscreenElement) {
+        window.setTimeout(() => {
+          if (document.fullscreenElement && !inExamFullscreen() && !submittedRef.current) {
+            toast.error(localMessage('窗口尚未全屏，请按 F11 进入全屏后继续答题'));
+          }
+        }, 900);
       }
     } catch { toast.error(localMessage('未能进入全屏，请允许全屏或使用支持全屏的浏览器')); }
-  },[]);
+  },[acceptFullscreen]);
 
   const lockAfterExit = useCallback(()=>{
     if (!data || cfg.fullscreen_locked===false || submittedRef.current || !enteredFsRef.current) return;
@@ -198,8 +224,10 @@ export function useExamSession(){
   },[data,cfg,limit,logEvent]);
 
   const onFsChange = useCallback(()=>{
-    if (!document.fullscreenElement) lockAfterExit();
-  },[lockAfterExit]);
+    if (!data || cfg.fullscreen_locked===false) return;
+    if (inExamFullscreen()) acceptFullscreen();
+    else lockAfterExit();
+  },[data,cfg.fullscreen_locked,acceptFullscreen,lockAfterExit]);
 
   const onVisChange = useCallback(() => {
     if (document.hidden && data && !submittedRef.current && !forcingRef.current && Date.now()-lastExit.current>700) {
@@ -214,9 +242,8 @@ export function useExamSession(){
     if (!data || submittedRef.current) return;
     const key=e.key.toLowerCase();
     const mod=e.ctrlKey || e.metaKey;
-    if (key==='f11' && cfg.fullscreen_locked!==false && enteredFsRef.current) {
+    if (key==='f11' && cfg.fullscreen_locked!==false && enteredFsRef.current && document.fullscreenElement) {
       e.preventDefault(); e.stopImmediatePropagation();
-      lockAfterExit();
       exitFullscreen();
       return;
     }
@@ -256,7 +283,7 @@ export function useExamSession(){
       }
       return { ...p, [q.id]: target.key };
     });
-  }, [cfg,data,logEvent,fsCover,showSubmit,remaining,lockAfterExit]);
+  }, [cfg,data,logEvent,fsCover,showSubmit,remaining]);
 
   useEffect(() => {
     window.addEventListener('keydown', onKeyDown, true);
@@ -295,10 +322,20 @@ export function useExamSession(){
 
   // 全屏变化 + 可见性监听
   useEffect(() => {
+    const display=window.matchMedia('(display-mode: fullscreen)');
+    display.addEventListener('change',onFsChange);
+    window.addEventListener('resize', onFsChange);
     document.addEventListener('fullscreenchange', onFsChange);
+    onFsChange();
     document.addEventListener('visibilitychange', onVisChange);
     window.addEventListener('beforeunload', beforeUnload);
-    return () => { document.removeEventListener('fullscreenchange', onFsChange); document.removeEventListener('visibilitychange', onVisChange); window.removeEventListener('beforeunload', beforeUnload); };
+    return () => {
+      display.removeEventListener('change',onFsChange);
+      window.removeEventListener('resize',onFsChange);
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('beforeunload', beforeUnload);
+    };
   }, [onFsChange, onVisChange, beforeUnload]);
 
   // ── 加载数据 + 续考恢复 ──
@@ -329,8 +366,11 @@ export function useExamSession(){
         else if(stale)toast.warning(localMessage('答卷版本已变化，已载入服务器记录，请核对作答'));
         initialize(j,!!draft);
         clock.current={deadline:j.exam.deadline,now:j.now-Date.now()};
-        if(j.proctor_config.fullscreen_locked===false)setFsCover(null);
-        else if (feRef.current>0) setFsCover('locked');
+        const locked=j.proctor_config.fullscreen_locked!==false;
+        const full=locked && inExamFullscreen();
+        enteredFsRef.current=full;
+        setFsState(full?'full':'mini');
+        setFsCover(!locked || full ? null : feRef.current>0 ? 'locked' : 'greet');
         setData(j);
         const a: Record<number, string> = {}; const m: Record<number, boolean> = {};
         const rich = new Set((j as TakeData).paper.filter(q=>q.question_type==='short_answer'||q.question_type==='essay').map(q=>q.id));
@@ -371,7 +411,7 @@ export function useExamSession(){
     } finally {
       setSubmitting(false);
       // 交卷等待时会抑制全屏事件，网络失败后需补记这次退出并恢复锁屏。
-      if (!submittedRef.current && cfg.fullscreen_locked!==false && !document.fullscreenElement) {
+      if (!submittedRef.current && cfg.fullscreen_locked!==false && !inExamFullscreen()) {
         if (enteredFsRef.current) lockAfterExit();
         else setFsCover('greet');
       }

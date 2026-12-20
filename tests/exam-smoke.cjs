@@ -187,6 +187,10 @@ async function suite({browser,baseURL,loginRole,views,checkLayout}){
   await take.locator('aside nav a[href="/student/exams"]').waitFor();
   await take.close();
   assert.equal((await api(student,urls[0]+'/submit',{answers:[]})).status(),400);
+  const receipt=await api(student,urls[0]+'/submit',{attempt_id:target.attempt.id,answers:[]});
+  assert.equal(receipt.status(),200);
+  assert.ok((await receipt.json()).submitted_at);
+  assert.equal((await api(student,urls[0]+'/submit',{attempt_id:target.attempt.id+1,answers:[]})).status(),409);
   assert.equal((await api(student,urls[0]+'/answer',{answers:[]})).status(),403);
   const result=async()=> (await student.request.get('/api'+urls[1])).json();
   const hidden=await result();

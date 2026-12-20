@@ -16,7 +16,7 @@ import { createAIClient, HeaderUtils, invokeStructured } from "@/lib/ai/client";
 import { GRADING_SYSTEM_PROMPT, buildGradingPrompt } from "@/lib/ai/prompts/grading";
 import { eq, and } from "drizzle-orm";
 import { gradingConfig, assignment as assignmentTable } from "@/storage/database/shared/schema";
-import { htmlToPlainText } from "@/lib/rich-text";
+import { htmlToPlainText, isRichHTML } from "@/lib/rich-text";
 import { syncMasteryFromGrading } from "@/lib/mastery-sync";
 import { extractFilesText } from "@/lib/file-extract";
 import { redactGradingIdentity } from "@/lib/grading-privacy";
@@ -261,7 +261,7 @@ export async function computeGrade(
   const baseFull = scoreOverride ?? questionData.default_score ?? 10;
   // 富文本作答（简答题 HTML）→ 纯文本用于判分与 AI 提示词
   let studentAnswer = rawStudentAnswer || '';
-  if (/<(img|table|p|div|pre|ul|ol|h\d|br)[\s>]/i.test(studentAnswer)) {
+  if (isRichHTML(studentAnswer)) {
     studentAnswer = htmlToPlainText(studentAnswer);
   }
   // 1. 空答/无意义直接 0 分，跳过 AI

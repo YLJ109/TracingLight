@@ -56,6 +56,7 @@ export function validateGeneratedQuestions(value:unknown, expected:{count:number
         options[key]=text.trim();
       }
       if(Object.keys(options).sort().join('')!=='ABCD') throw new AIOutputError();
+      if(new Set(Object.values(options)).size!==4) throw new AIOutputError();
       answer=answer.toUpperCase().replace(/[\s,，、]/g,'');
       const letters=[...new Set(answer)];
       if(!/^[A-D]+$/.test(answer)||letters.length!==answer.length||(q.question_type==='single_choice'?answer.length!==1:answer.length<2)) throw new AIOutputError();

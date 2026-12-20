@@ -106,7 +106,7 @@ export default function AppShell({
   const home = pathname === '/student/learn' && profileHref;
   return (
     <ActiveNavContext.Provider value={{ href: navOverride, setHref: setNavOverride }}>
-    <div className="app-shell flex h-dvh overflow-hidden">
+    <div className="app-shell flex max-md:flex-col h-dvh overflow-hidden">
       <NavigationRail items={navItems} active={activeHref} home={rootHref} label={uiText(rootLabel)} tagline={uiText(tagline)}
         onCompactChange={setCompactRail}
         account={<RailAccount href={profileHref} active={isProfileActive} name={userName} avatar={avatarUrl}
@@ -114,7 +114,7 @@ export default function AppShell({
       />
 
       {/* ─── 主区域 ─── */}
-      <main className="flex-1 flex flex-col min-w-0">
+      <main className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* 工作区顶栏 */}
         <header className={cn(chat && "max-md:hidden", home ? "h-[76px] md:h-20 md:pt-3" : "h-14 md:h-16", "relative z-40 flex items-center justify-between pl-3 pr-1 sm:px-4 md:pl-3 md:pr-6 xl:pl-4 xl:pr-8 shrink-0")}>
           {home ? <LearningGreeting href={home} name={userName} avatar={avatarUrl}/> :
@@ -168,7 +168,7 @@ export default function AppShell({
         </header>
 
         <div className={cn("page-surface min-w-0 flex-1 min-h-0 overflow-y-auto md:py-5 md:pl-3 md:pr-6 xl:pl-4 xl:pr-8 xl:py-6",
-          chat ? "max-md:overflow-hidden" : "max-md:p-3 max-md:pb-[calc(6rem+env(safe-area-inset-bottom,0px))]")}>
+          chat ? "max-md:overflow-hidden" : "max-md:p-3")}>
           <ErrorBoundary>{children}</ErrorBoundary>
         </div>
       </main>

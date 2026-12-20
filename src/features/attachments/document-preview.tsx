@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, FileText, Loader2, PanelsTopLeft } from 'lucide-react';
 import { Label as UiLabel } from '@/i18n/locale';
 import { Button } from '@/components/ui/button';
@@ -98,8 +98,23 @@ function Preview({url,file,embedded}:{url:string;file:string;embedded:boolean}) 
   const [attempt,retry]=useState(0);
   const [state,setState]=useState<{ loading?:boolean; error?:string; data?:DocumentPreviewData; text?:string }>({ loading:true });
   const host=useRef<HTMLDivElement>(null);
+  const viewport=useRef<HTMLDivElement>(null);
+  const paged=ext==='docx'||ext==='pdf';
   const image=/^(png|jpe?g|gif|webp|bmp)$/.test(ext);
   const structured=mode==='reader'||(isPrivate&&(ext==='xlsx'||ext==='pptx'));
+
+  useLayoutEffect(()=>{
+    const panel=viewport.current;
+    if (!panel) return;
+    panel.scrollTo({top:0,left:0,behavior:'instant'});
+    if (!paged) return;
+    // Reserve the page area before the document loads. Only move the outer
+    // scroller on an explicit open/view change, never while the reader scrolls.
+    const frame=panel.parentElement;
+    if (!frame) return;
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    frame.scrollIntoView({block:'nearest',inline:'nearest',behavior:reduced?'instant':'smooth'});
+  },[mode,paged]);
 
   useEffect(()=>{
     const abort=new AbortController();
@@ -161,7 +176,7 @@ function Preview({url,file,embedded}:{url:string;file:string;embedded:boolean}) 
   const blocks=data?.blocks??data?.slides?.flatMap(s=>[{heading:'第 '+s.index+' 页',text:undefined},{text:s.texts.join('\n')}])??
     data?.sheets?.filter(s=>s.rows.length).flatMap(s=>[{heading:'工作表 '+s.index},{text:s.rows.map(row=>row.map(c=>c.address+' '+c.value).join('　|　')).join('\n')}])??[];
 
-  return <section className={embedded?"min-w-0 overflow-hidden":"min-w-0 overflow-hidden rounded-xl border bg-card"}>
+  return <section className={embedded?"min-w-0 scroll-mt-16 scroll-mb-4 overflow-hidden":"min-w-0 scroll-my-4 overflow-hidden rounded-xl border bg-card"}>
     {!embedded&&<header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
       <div className="flex min-w-0 items-center gap-2 text-sm font-semibold"><FileText className="size-4 shrink-0 text-primary"/><span className="break-all">{file}</span></div>
       <Button asChild variant="outline" size="sm"><a href={isPrivate?url+'?name='+encodeURIComponent(file):url} download={file}><Download className="size-4"/><UiLabel>下载原件</UiLabel></a></Button>
@@ -174,7 +189,7 @@ function Preview({url,file,embedded}:{url:string;file:string;embedded:boolean}) 
       {ext==='docx'&&mode==='original'&&<Button type="button" size="sm" variant="outline"
         className="ml-auto max-md:min-h-11" onClick={()=>setFit(value=>!value)}><UiLabel>{fit?'原始大小':'适合宽度'}</UiLabel></Button>}
     </div>}
-    <div className="relative isolate max-h-[min(62dvh,42rem)] min-h-40 min-w-0 overflow-auto overscroll-contain bg-muted/30 p-3 [contain:layout_paint] sm:p-4" aria-busy={!!state.loading}>
+    <div ref={viewport} className={`relative isolate min-h-40 min-w-0 overflow-auto overscroll-contain bg-muted/30 p-3 [contain:layout_paint] sm:p-4 ${paged?'h-[min(62dvh,42rem)]':'max-h-[min(62dvh,42rem)]'}`} aria-busy={!!state.loading}>
       {mode==='original'&&ext==='docx'&&<div ref={host} className={'tl-docx-host'+(state.loading||state.error?' hidden':'')}/>}
       {state.loading&&<p role="status" className="flex items-center justify-center gap-2 py-14 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin"/><UiLabel>正在读取附件…</UiLabel></p>}
       {state.error&&<div className="space-y-3 py-8 text-center"><p role="status" className="text-sm text-muted-foreground"><UiLabel>{state.error}</UiLabel></p>

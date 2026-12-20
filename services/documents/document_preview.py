@@ -118,7 +118,18 @@ def extract_docx(blob: bytes, coursework: bool = False):
         texts = []
         blocks = []
         total = 0
+        # Some coursework exports store PNGs as long base64 runs in the answer.
+        # Budget these separately so they cannot displace later questions.
         text_limit = 180000 if coursework else MAX_TEXT
+        image_budget = 900000
+
+        def reserve_image(match):
+            nonlocal image_budget
+            size = len(match[0])
+            if size > image_budget:
+                return '（图片较大，请查看作业原件）'
+            image_budget -= size
+            return match[0]
         # 识别实验报告常见小标题（一、二、… / 实验目的 / 实验结果与分析 等）作为分级标题。
         heading_re = re.compile(r'^(?:[一二三四五六七八九十]+[、.．]|\d+[、.．]|实验[目的原理仪器内容步骤结果分析心得结]+)')
         word = f'{{{W}}}'
@@ -127,14 +138,20 @@ def extract_docx(blob: bytes, coursework: bool = False):
             nonlocal total
             if total >= text_limit:
                 return ''
-            raw = ''.join(node.text or '' for node in para.iter(word + 't')).strip()
-            limit = min(5000, text_limit - total) if coursework else text_limit - total
+            raw = ''.join('\n' if node.tag in (word + 'br', word + 'cr') else node.text or ''
+                          for node in para.iter() if node.tag == word + 't' or
+                          (coursework and node.tag in (word + 'br', word + 'cr'))).strip()
+            before = image_budget
+            if coursework:
+                raw = re.sub(r'iVBORw0KGgo[A-Za-z0-9+/]{64,}={0,2}', reserve_image, raw)
+            image_size = before - image_budget
+            limit = min(5000, text_limit - total) + image_size if coursework else text_limit - total
             line = raw[:limit]
             if coursework and len(raw) > limit:
                 line = line[:-1] + '…'
             if line:
                 texts.append(line)
-                total += len(line)
+                total += max(1, len(line) - image_size)
             return line
 
         def visit(parent):

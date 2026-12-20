@@ -34,7 +34,7 @@ export function StudentList() {
       href:'/student/assignments/'+a.id+(state==='returned'?'?redo=true':''),
     };
   });
-  return <div className="space-y-4"><div className="flex gap-4 border-b" aria-label={uiText('作业类型')}>
+  return <div className="space-y-4 md:space-y-3"><div className="flex gap-4 border-b" aria-label={uiText('作业类型')}>
     {[false,true].map(lab=><button type="button" key={String(lab)} aria-pressed={reports===lab} onClick={()=>setReports(lab)}
       className="border-b-2 border-transparent py-2.5 text-sm text-muted-foreground aria-pressed:border-primary aria-pressed:font-semibold aria-pressed:text-primary"><UiLabel>{lab?'实验报告':'普通作业'}</UiLabel></button>)}
   </div><StudentTaskDirectory key={String(reports)} kind="作业" placeholder={uiText(reports?"搜索实验报告或课程":"搜索作业或课程")} tasks={tasks} statuses={labels}

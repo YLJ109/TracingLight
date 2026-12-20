@@ -106,7 +106,11 @@ function Dashboard() {
           <h1 className="flex flex-wrap items-center gap-2 text-base font-semibold">{student.real_name}
             <Badge variant="outline" className={levelBadgeMap[student.student_level || '']}><UiLabel>{levelLabelMap[student.student_level || ''] || '学生'}</UiLabel></Badge>
           </h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">{student.className && student.className+" · "} {profile.courses.length} <UiLabel>门课程 · 班级排名</UiLabel> {rankDisplay(student.classRank,student.classTotal)}</p>
+          <p className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            {student.className && <span>{student.className}</span>}
+            <span>{profile.courses.length} <UiLabel>门课程</UiLabel></span>
+            <span><UiLabel>班级排名</UiLabel> <span className="whitespace-nowrap">{rankDisplay(student.classRank,student.classTotal)}</span></span>
+          </p>
         </div>
         <Button asChild variant="outline" className="max-md:min-h-11"><Link href="/student/learn"><UiLabel>今日学习</UiLabel><ChevronRight/></Link></Button>
       </div>

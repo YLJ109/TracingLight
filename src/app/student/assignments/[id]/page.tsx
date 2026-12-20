@@ -62,7 +62,8 @@ function AssignmentWorkspace({assignmentId,redo}:{assignmentId:string;redo:boole
       <h1 className="flex-1 text-lg font-semibold">{detail.title}</h1>
       {detail.my_score!=null&&<span className="text-sm tabular-nums"><UiLabel>原成绩</UiLabel> {formatScore(detail.my_score)} / {formatScore(detail.total_score)}</span>}
     </header>
-    <ArchivedWorkView archive={detail.archive}/>
+    {detail.grades_published ? <ArchivedWorkView archive={detail.archive}/> :
+      <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground"><UiLabel>作业已提交，成绩公布后可查看原卷和批语。</UiLabel></p>}
   </PageFrame>;
   const expired = (detail.status === 'closed' && !redoMode && !detail.allow_resubmit) || (!redoMode && !detail.allow_resubmit && Date.parse(detail.end_time) < now);
   const notStarted = Date.parse(detail.start_time) > now;

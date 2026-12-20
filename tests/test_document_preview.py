@@ -16,6 +16,16 @@ def docx_with_body(body):
 
 
 class DocumentPreviewTest(unittest.TestCase):
+    def test_coursework_preserves_breaks_and_later_questions_after_inline_images(self):
+        image = 'iVBORw0KGgo' + 'A' * 195000
+        document = docx_with_body(f'''
+            <w:p><w:r><w:t>学生答案：甲</w:t><w:br/><w:t>乙</w:t></w:r></w:p>
+            <w:p><w:r><w:t>正确答案：{image}</w:t></w:r></w:p>
+            <w:p><w:r><w:t>题目得分：3</w:t></w:r></w:p>
+        ''')
+        self.assertEqual(extract_docx(document, coursework=True)['texts'],
+                         ['学生答案：甲\n乙', '正确答案：' + image, '题目得分：3'])
+
     def test_cover_keeps_cells_in_their_original_rows(self):
         document = docx_with_body('''
             <w:p><w:r><w:t>实验报告</w:t></w:r></w:p>

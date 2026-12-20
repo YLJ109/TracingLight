@@ -24,8 +24,40 @@ smoke(async({browser,baseURL,loginRole})=>{
   stage='CSP and fullscreen entry';
   const response=await page.goto('/student/exams/1/take');
   assert.match(response.headers()['content-security-policy'],/script-src 'nonce-/);
+  await button('点击开始全屏考试').waitFor();
+  // F11 changes display-mode but does not create a DOM fullscreen element.
+  await page.addInitScript(()=>{
+    if (!sessionStorage.getItem('test-fullscreen')) return;
+    const original=window.matchMedia.bind(window);
+    const mode=original('(display-mode: fullscreen)');
+    Object.defineProperty(mode,'matches',{value:true,configurable:true});
+    window.matchMedia=query=>query===mode.media ? mode : original(query);
+  });
+  await page.evaluate(()=>sessionStorage.setItem('test-fullscreen','1'));
+  await page.reload();
+  await page.getByText('防作弊锁定 · 禁止退出全屏',{exact:true}).waitFor();
+  assert.equal(await button('点击开始全屏考试').count(),0);
+  assert.equal(await page.evaluate(()=>!!document.fullscreenElement),false);
+  // Restore the browser's native media query for the exit/re-entry checks.
+  await page.evaluate(()=>sessionStorage.removeItem('test-fullscreen'));
+  await page.reload();
+  stage='DOM fullscreen acknowledged in a smaller browser window';
+  await button('点击开始全屏考试').waitFor();
+  await page.evaluate(()=>{
+    Object.defineProperty(window,'outerWidth',{configurable:true,value:screen.width-240});
+    Object.defineProperty(window,'outerHeight',{configurable:true,value:screen.height-160});
+  });
   await button('点击开始全屏考试').click();
   await page.waitForFunction(()=>!!document.fullscreenElement);
+  await page.evaluate(()=>window.dispatchEvent(new Event('resize')));
+  await button('点击开始全屏考试').waitFor();
+  assert.ok(await page.locator('[id^=exam-q-]').first().evaluate(el=>!!el.closest('[inert]')));
+  await page.evaluate(()=>{
+    Object.defineProperty(window,'outerWidth',{configurable:true,value:screen.width});
+    Object.defineProperty(window,'outerHeight',{configurable:true,value:screen.height});
+    window.dispatchEvent(new Event('resize'));
+  });
+  await button('点击开始全屏考试').waitFor({state:'hidden'});
   stage='clipboard and hotkeys';
   const blocked=await page.evaluate(()=>{
     const events=['copy','cut','paste','drop','contextmenu'].map(type=>new Event(type,{bubbles:true,cancelable:true}));

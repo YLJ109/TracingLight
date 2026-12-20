@@ -46,9 +46,9 @@ const TeachingMetrics=memo(function TeachingMetrics({data}:{data:DashData}) {
         {cards.masteryPoints ? <Chart className={height} label={bands.map(b=>b.name+b.value+'条').join('，')} option={{
           tooltip:{trigger:'item',renderMode:'richText',confine:true},
           color:['#2dd4bf','#fbbf24','#fb7185'],
-          legend:{orient:'vertical',right:'5%',top:'middle',itemGap:16,itemWidth:12,itemHeight:12,textStyle:axisLabel,
+          legend:{orient:'horizontal',left:'center',bottom:0,itemGap:9,itemWidth:12,itemHeight:12,textStyle:axisLabel,
             formatter:name=>name+'   '+bands.find(b=>b.name===name)?.value},
-          series:[{type:'pie',radius:['52%','79%'],center:['28%','50%'],label:{show:false},data:bands}],
+          series:[{type:'pie',radius:['40%','60%'],center:['50%','36%'],label:{show:false},data:bands}],
         }}/> : <p className="py-8 text-slate-300"><UiLabel>暂无掌握度记录</UiLabel></p>}
       </section>
       <section className={tile}>
@@ -78,11 +78,11 @@ const TeachingMetrics=memo(function TeachingMetrics({data}:{data:DashData}) {
       <section className={tile}>
         <h2 className="font-medium"><UiLabel>掌握度最低的知识点</UiLabel></h2>
         <ol className="mt-2 divide-y divide-slate-700 text-sm">
-          {data.weakTopics.map((topic,i)=><li className="flex items-center gap-3 py-1.5 tabular-nums 2xl:py-2.5" key={i}>
+          {data.weakTopics.map((topic,i)=><li className="flex items-center gap-3 max-sm:grid max-sm:grid-cols-[auto_minmax(0,1fr)_auto] max-sm:gap-y-1 py-1.5 tabular-nums 2xl:py-2.5" key={i}>
             <span className="text-slate-400">{i+1}</span>
-            <span className="flex-1 truncate" title={topic.name}>{topic.name}</span>
-            <span className="truncate text-slate-300">{topic.course} · {topic.count} <UiLabel>条</UiLabel></span>
-            <strong className="w-11 text-right text-amber-300">{topic.avgMastery}%</strong>
+            <span className="flex-1 truncate max-sm:whitespace-normal max-sm:break-words" title={topic.name}>{topic.name}</span>
+            <span className="truncate text-slate-300 max-sm:col-start-2 max-sm:row-start-2">{topic.course} · {topic.count} <UiLabel>条</UiLabel></span>
+            <strong className="w-11 text-right text-amber-300 max-sm:col-start-3 max-sm:row-start-1">{topic.avgMastery}%</strong>
           </li>)}
         </ol>
         {!data.weakTopics.length && <p className="py-8 text-slate-300"><UiLabel>暂无知识点记录</UiLabel></p>}

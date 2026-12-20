@@ -81,7 +81,7 @@ function QueueList() {
             <TableCell title={item.assignmentTitle??undefined} className="truncate font-medium max-md:col-span-3 max-md:row-start-2 md:max-w-52">{item.assignmentTitle||'—'}
               <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.courseName||'—'}</p>
             </TableCell>
-            <TableCell title={item.questionContent} className="truncate max-md:col-span-3 max-md:row-start-3 md:max-w-64">{item.questionContent||'—'}
+            <TableCell title={item.questionContent} className="min-w-0 max-md:col-span-3 max-md:row-start-3 md:max-w-64"><span className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere]">{item.questionContent||'—'}</span>
               <p className="mt-0.5 text-xs text-muted-foreground"><UiLabel>{QUESTION_TYPE_LABELS[item.questionType]??item.questionType}</UiLabel></p>
             </TableCell>
             <TableCell>

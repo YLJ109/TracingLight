@@ -179,7 +179,7 @@ function ErrorWorkspace({kpIdFromQuery,courseIdFromQuery}:{kpIdFromQuery:string|
   const results = filterStatus==='due'?due:filterStatus==='pending'?pending:filterStatus==='mastered'?mastered:filtered;
   const scoped = Boolean(kpIdFromQuery || courseIdFromQuery);
   const types = ALL_QUESTION_TYPES.filter(type=>errors.some(e=>canonicalType(e.question_type)===type));
-  const field = 'w-full min-w-0 max-md:min-h-11 max-md:px-2 md:w-36 [&_[data-slot=select-value]]:truncate';
+  const field = 'w-full min-w-0 max-md:min-h-11 max-md:px-2 max-[360px]:gap-0.5 max-[360px]:px-1 max-[360px]:text-xs md:w-36 [&_[data-slot=select-value]]:truncate';
   function reset() {
     if (scoped) router.push('/student/errors');
     setFilterCourse('all');

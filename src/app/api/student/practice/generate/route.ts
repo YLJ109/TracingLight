@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/server-auth';
 import { errorBook, course } from '@/storage/database/shared/schema';
 import { eq } from 'drizzle-orm';
 import { createAIClient, invokeStructured, aiErrorResponse } from '@/lib/ai/client';
+import { verifyNumericChoices } from '@/lib/ai/verify-choices';
 import { QUESTION_GEN_SYSTEM_PROMPT, buildQuestionGenPrompt } from '@/lib/ai/prompts/question-gen';
 import { validateGeneratedQuestions } from '@/lib/ai/contracts';
 import { practiceTopic,savePractice } from '@/services/student-practice';
@@ -55,6 +56,7 @@ export async function POST(request: NextRequest) {
     const questions=await invokeStructured(client,QUESTION_GEN_SYSTEM_PROMPT,prompt,0.3,
       value=>validateGeneratedQuestions(value,{count:3,question_type:'single_choice',difficulty:'medium'}),
       {signal:request.signal});
+    await verifyNumericChoices(client,questions,request.signal);
     if(!practiceTopic(authUser.userId,kp.id))return NextResponse.json({error:'知识点已不可用'},{status:403});
     const practiceId=savePractice(authUser.userId,kp.id,questions.map(q=>({...q,default_score:10})));
     return NextResponse.json({

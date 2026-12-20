@@ -173,7 +173,7 @@ export default function KnowledgeGraphPage() {
       className={`flex h-full min-h-[420px] max-md:min-h-[500px] flex-col overflow-hidden rounded-xl border shadow-xs ${dark?'dark':''}`}>
       <SetActiveNav href="/student/knowledge-graph" />
 
-      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_minmax(7.5rem,1fr)_auto] items-center gap-1.5 border-b p-2 md:flex md:gap-3 md:px-4 md:py-3 max-md:[&_button]:min-h-11 max-md:[&_input]:h-11">
+      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] min-[440px]:grid-cols-[minmax(0,1fr)_minmax(9rem,1fr)_auto] items-center gap-1.5 border-b p-2 md:flex md:gap-3 md:px-4 md:py-3 max-md:[&_button]:min-h-11 max-md:[&_input]:h-11">
         <div className="flex min-w-0 items-center gap-2 max-md:w-full">
           <FeatureIcon name="graph" className="hidden size-7 shrink-0 lg:block"/>
           {courses.length===1 && courseId===courses[0].id
@@ -188,7 +188,7 @@ export default function KnowledgeGraphPage() {
             }}/>}
         </div>
 
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-w-0 flex-1 max-[440px]:col-span-2 max-[440px]:row-start-2">
             <SearchField className="w-full md:max-w-72" placeholder={uiText("搜索知识点")} value={searchTerm} onChange={e=>setSearchTerm(e.target.value)}
               onKeyDown={e=>{
                 if(e.key==='Escape') setSearchTerm('');
@@ -215,14 +215,14 @@ export default function KnowledgeGraphPage() {
             )}
           </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 max-md:col-span-3 max-md:row-start-2 max-md:grid max-md:grid-cols-4">
-          {([['map','脉络',Network],['radial','环图',Orbit],['tree','树图',GitFork],['path','学习路径',Route]] as const).map(([mode,label,Icon])=>
+        <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 max-md:col-span-full max-md:grid max-md:grid-cols-4">
+          {([['radial','环图',Orbit],['map','脉络',Network],['tree','树图',GitFork],['path','学习路径',Route]] as const).map(([mode,label,Icon])=>
             <button key={mode} aria-pressed={pathView?mode==='path':viewMode===mode} onClick={()=>switchView(mode)}
               className="flex h-8 items-center gap-1.5 rounded-md px-2 text-sm font-medium whitespace-nowrap max-md:h-auto max-md:min-w-0 max-md:justify-center max-md:whitespace-normal max-md:break-words max-md:px-1 max-md:text-center max-md:leading-tight text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-xs lg:px-3">
               <Icon className="hidden size-4 lg:block"/><UiLabel>{label}</UiLabel>
             </button>)}
         </div>
-        <details ref={tools} className="relative max-md:col-start-3 max-md:row-start-1"
+        <details ref={tools} className="relative max-md:col-start-[-2] max-md:row-start-1"
           onKeyDown={e=>{if(e.key==='Escape') closeTools();}}
           onBlur={e=>{if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open=false;}}>
           <summary aria-label={uiText("更多图谱工具")} title={uiText("更多图谱工具")}
@@ -274,10 +274,10 @@ export default function KnowledgeGraphPage() {
               <h2 className="flex items-center gap-2 text-sm font-semibold"><FeatureIcon name="book" className="size-6"/><UiLabel>章节导航</UiLabel></h2>
               <Button variant="ghost" size="sm" onClick={()=>setLeftOpen(false)}><UiLabel>收起</UiLabel></Button>
             </div>
-            {graphData?.chapters?.map((chapter,i)=><button key={chapter.id}
+            {graph.chapters.map(chapter=><button key={chapter.id}
               className="flex min-h-9 max-md:min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:text-primary"
               onClick={()=>{zoomToNode(chapter.id);setLeftOpen(false);}}>
-              <span className="text-xs tabular-nums" style={{color:T.sub}}>{String(i+1).padStart(2,'0')}</span>
+              <span className="text-xs tabular-nums" style={{color:T.sub}}>{String(chapter.ordinal).padStart(2,'0')}</span>
               {chapter.name.replace(/^第\s*\d+\s*章\s*/,'')}
             </button>)}
           </aside>
@@ -320,7 +320,7 @@ export default function KnowledgeGraphPage() {
       </div>
       {!pathView && <footer className="flex items-center justify-between gap-2 border-t px-2 py-2 max-md:[&_button]:size-11 max-[380px]:flex-wrap md:px-4">
         <div className="flex min-w-0 items-center gap-3">
-          <span className={viewMode==='map'?'text-xs text-muted-foreground':'hidden text-xs text-muted-foreground md:block'}><UiLabel>{viewMode==='map'?count+' 个知识点':(graphData?.totalNodes??0)+' 节点 · '+(graphData?.totalEdges??0)+' 关系'}</UiLabel></span>
+          <span className={viewMode==='map'?'text-xs text-muted-foreground':'hidden text-xs text-muted-foreground md:block'}><UiLabel>{viewMode!=='tree'?count+' 个知识点':(graphData?.totalNodes??0)+' 节点 · '+(graphData?.totalEdges??0)+' 关系'}</UiLabel></span>
           {viewMode==='map'? <span className="hidden truncate text-xs text-muted-foreground md:block"><UiLabel>拖动画布 · 点击章节可折叠</UiLabel></span> :
             <div className="flex rounded-lg border p-0.5">
               {[{ v: 1, l: 'L1' }, { v: 2, l: 'L2' }, { v: 3, l: 'L3' }].map(({ v, l }) => (

@@ -42,15 +42,20 @@ export function examSeed(examId: number, studentId: number): number {
 
 /**
  * 把题库选项标准化为 {key, text}。
- * 题库中客观题选项常见存储为平铺字符串数组（如 ["A. 整数", ...]），
- * 统一解析出字母 key 与纯文本，供个人卷乱序与前端渲染使用。
+ * 兼容题库编辑器保存的字母映射和历史题目的数组格式。
  */
 export function normalizeOptions(raw: unknown): Array<{ key: string; text: string }> {
   let arr: unknown = raw;
   if (typeof arr === 'string') {
     try { arr = JSON.parse(arr); } catch { return []; }
   }
-  if (!Array.isArray(arr)) return [];
+  if (!Array.isArray(arr)) {
+    if (!arr || typeof arr !== 'object') return [];
+    return Object.entries(arr)
+      .filter((entry): entry is [string, string] => /^[A-Z]$/.test(entry[0]) && typeof entry[1] === 'string')
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, text]) => ({ key, text: text.trim() || key }));
+  }
   return arr.map((o, i) => {
     if (o && typeof o === 'object' && 'key' in o && 'text' in o) {
       return { key: String((o as any).key), text: String((o as any).text) };

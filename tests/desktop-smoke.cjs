@@ -24,14 +24,21 @@ async function checkLayout(page, screen, width, height) {
   });
   const metrics = await page.evaluate(() => {
     const surface = document.querySelector('.page-surface');
+    const nav = document.querySelector('.app-shell > nav')?.getBoundingClientRect();
     const table = document.querySelector('[data-slot="table-container"]');
     const bottom = Math.min(innerHeight,table?.getBoundingClientRect().bottom ?? innerHeight);
     const rows = [...document.querySelectorAll('main tbody tr, main ul li, main ol li')]
       .filter(row => row.getBoundingClientRect().bottom <= bottom);
-    return { overflow:Math.max(surface.scrollWidth-surface.clientWidth,
+    return { covered:!!nav?.height && surface.getBoundingClientRect().bottom > nav.top+1,
+      tableOverflow: table ? table.scrollWidth-table.clientWidth : 0,
+      overflow:Math.max(surface.scrollWidth-surface.clientWidth,
       document.documentElement.scrollWidth-innerWidth), rows: rows.length };
   });
   assert.equal(metrics.overflow,0,screen+' overflows at '+width);
+  assert.equal(metrics.covered,false,screen+' mobile navigation covers content at '+width);
+  if (screen==='c-final-teacher-students') {
+    assert.equal(metrics.tableOverflow,0,'Student details require horizontal scrolling at '+width);
+  }
   if (width===1366) {
     if (screen==='users') assert.ok(metrics.rows>=10);
     if (screen==='assignments') assert.ok(metrics.rows>=7);

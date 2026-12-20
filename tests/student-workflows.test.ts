@@ -10,6 +10,15 @@ import assert from 'node:assert/strict';
 import { buildTree, revealNode, toggleBranch, type GraphData } from '../src/lib/knowledge-tree';
 import { reviewQueue, upcomingWork } from '../src/lib/study-queue';
 import { readAssistantStream } from '../src/lib/ai/assistant-stream';
+import { normalizeOptions } from '../src/lib/exam-core';
+
+test('exam papers preserve choice keys from the teacher editor and legacy question bank', () => {
+  const expected = [{key:'A',text:'原子性'},{key:'B',text:'持久性'}];
+  assert.deepEqual(normalizeOptions({B:'持久性',A:' 原子性 '}),expected);
+  assert.deepEqual(normalizeOptions('{"B":"持久性","A":"原子性"}'),expected);
+  assert.deepEqual(normalizeOptions(['A. 原子性',{key:'B',text:'持久性'}]),expected);
+  assert.deepEqual(normalizeOptions({template:{goal:'实验目标'}}),[]);
+});
 
 test('collapsed path reopens without losing children or expanding siblings', () => {
   const graph = {

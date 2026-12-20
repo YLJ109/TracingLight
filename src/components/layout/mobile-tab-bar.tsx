@@ -45,7 +45,7 @@ export default function MobileTabBar({ role }: { role: keyof typeof tabsForRole 
   const unread = useUnreadCount();
   const surface = 'rounded-full bg-card shadow-[0_3px_18px_rgb(12_64_60/13%)] ring-1 ring-foreground/5';
   return (
-    <nav aria-label={uiText("快捷导航")} className="fixed inset-x-0 bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto flex max-w-lg items-center justify-center gap-2 px-2 min-[360px]:gap-3 min-[360px]:px-3 md:hidden">
+    <nav aria-label={uiText("快捷导航")} className="relative w-full shrink-0 pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-40 mx-auto flex max-w-lg items-center justify-center gap-2 px-2 min-[360px]:gap-3 min-[360px]:px-3 md:hidden">
       {ai && <Link href={ai.href} aria-label={uiText(ai.label)} aria-current={pathname===ai.href?'page':undefined}
         className={cn(surface,'relative size-[60px] shrink-0 p-1 text-primary active:scale-95 aria-[current=page]:ring-2 aria-[current=page]:ring-primary min-[360px]:size-16')}>
         <span className="relative block size-full overflow-hidden rounded-full bg-accent">
