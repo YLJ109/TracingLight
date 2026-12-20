@@ -4,10 +4,19 @@ import { choiceOptions } from './student-assignment';
 const positive=z.number().int().positive().safe();
 const limit=positive.nullish();
 const template=z.record(z.string().max(100),z.string().max(20000));
+// 老师为实验题上传的模板/参考文件元数据（存于 question.options.templateFiles）
+const templateFile=z.object({
+  name:z.string().max(300),
+  path:z.string().max(500),
+  size:z.number().int().nonnegative().max(20*1024*1024),
+  mime:z.string().max(120).optional(),
+  kind:z.enum(['instructions','report-template']).optional(),
+}).strict();
+const templateFiles=z.array(templateFile).max(10);
 const optionText=z.string().trim().min(1).max(20000);
 const options=z.union([
   z.array(z.union([optionText,z.object({key:z.string().optional(),label:z.string().optional(),text:optionText}).passthrough()])).max(26),
-  z.object({template}).strict(),
+  z.object({template,templateFiles:templateFiles.optional()}).strict(),
   z.record(z.string().regex(/^[A-Z]$/),optionText),
   z.string().max(100000),
 ]).nullish();

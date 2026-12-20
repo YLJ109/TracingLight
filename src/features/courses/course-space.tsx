@@ -9,10 +9,11 @@ import { ArrowLeft, ArrowUpRight, ChevronDown, Network, Presentation } from 'luc
 import { Button } from '@/components/ui/button';
 import { PageFrame, SearchField } from '@/components/ui/workspace';
 import { CourseCover } from './course-cover';
+import { CourseTimetable } from './course-timetable';
 import { ResourceList, MaterialRows } from './resource-list';
 import type { StudentCourse, CourseDetail, Material } from './types';
 
-const tabs = [['learn','学习'],['work','作业'],['exams','考试'],['materials','资料'],['graph','图谱']];
+const tabs = [['learn','学习'],['work','作业'],['lab','实验报告'],['exams','考试'],['materials','资料'],['graph','图谱']];
 const panel='surface-card min-w-0 px-4 md:px-5';
 const heading='flex items-center gap-2.5 border-b py-4 text-base font-semibold';
 
@@ -51,6 +52,8 @@ export function CourseSpace({course,detail,back}:{course:StudentCourse;detail:Co
   const searching=query.trim().length>0;
   const materials=detail.materials.filter(m=>match(m.title));
   const assignments=detail.assignments.filter(({a})=>match(a.title));
+  const ordinary=assignments.filter(({a})=>!a.is_lab_report);
+  const reports=assignments.filter(({a})=>a.is_lab_report);
   const papers=detail.papers.filter(e=>match(e.title));
   const due=assignments.filter(w=>w.state==='pending'||w.state==='returned');
   const exams=papers.filter(e=>e.state==='open'||e.state==='in_progress'||e.state==='upcoming')
@@ -70,8 +73,10 @@ export function CourseSpace({course,detail,back}:{course:StudentCourse;detail:Co
       <Button variant="ghost" onClick={()=>setQuery('')}><UiLabel>清空搜索</UiLabel></Button></div>}
     {((searching&&materials.length>0)||(!searching&&active==='materials')) && <section className={panel}><h2 className={heading}><FeatureIcon name="folder"/><UiLabel>课程材料</UiLabel></h2>
       {materials.length?<MaterialRows files={materials}/>:<p className="py-8 text-muted-foreground"><UiLabel>暂无材料</UiLabel></p>}</section>}
-    {((searching&&assignments.length>0)||(!searching&&active==='work')) && <section className={panel}><h2 className={heading}><FeatureIcon name="work"/><UiLabel>课程作业</UiLabel></h2>
-      {assignments.length?<ResourceList assignments={assignments}/>:<p className="py-8 text-muted-foreground"><UiLabel>暂无作业</UiLabel></p>}</section>}
+    {((searching&&ordinary.length>0)||(!searching&&active==='work')) && <section className={panel}><h2 className={heading}><FeatureIcon name="work"/><UiLabel>课程作业</UiLabel></h2>
+      {ordinary.length?<ResourceList assignments={ordinary}/>:<p className="py-8 text-muted-foreground"><UiLabel>暂无作业</UiLabel></p>}</section>}
+    {((searching&&reports.length>0)||(!searching&&active==='lab')) && <section className={panel}><h2 className={heading}><FeatureIcon name="document"/><UiLabel>实验报告</UiLabel></h2>
+      {reports.length?<ResourceList assignments={reports}/>:<p className="py-8 text-muted-foreground"><UiLabel>老师尚未发布实验报告</UiLabel></p>}</section>}
     {((searching&&papers.length>0)||(!searching&&active==='exams')) && <section className={panel}><h2 className={heading}><FeatureIcon name="exam"/><UiLabel>课程考试</UiLabel></h2>
       {papers.length?<ResourceList papers={papers}/>:<p className="py-8 text-muted-foreground"><UiLabel>暂无考试安排</UiLabel></p>}</section>}
   </div>;
@@ -84,9 +89,10 @@ export function CourseSpace({course,detail,back}:{course:StudentCourse;detail:Co
         {course.total>0&&<p className="mt-1 text-xs text-muted-foreground"><UiLabel>已学材料</UiLabel> {course.completed} / {course.total}</p>}
       </div>
       <Button asChild variant="outline" className="max-sm:w-full max-md:min-h-11"><Link href={'/student/attendance?course_id='+course.id}><Presentation/><UiLabel>课堂活动</UiLabel></Link></Button>
+      <CourseTimetable courseId={course.id}/>
     </div>
     <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b max-lg:flex-col-reverse max-lg:items-stretch">
-      <div className="flex gap-2 max-sm:justify-between sm:gap-6" aria-label={uiText("课内栏目")}>
+      <div className="flex gap-2 overflow-x-auto whitespace-nowrap sm:gap-6" aria-label={uiText("课内栏目")}>
         {tabs.map(([key,label])=><button key={key} aria-pressed={!searching&&active===key} onClick={()=>change(key)}
           className="min-h-11 border-b-[3px] border-transparent px-1 text-sm font-medium text-muted-foreground hover:text-primary aria-pressed:border-primary aria-pressed:font-semibold aria-pressed:text-primary"><UiLabel>{label}</UiLabel></button>)}
       </div>

@@ -81,7 +81,7 @@ function submission(ctx:DemoContext, assignmentId:number, state:State, studentId
       created_at:submitted, status,
     };
     if (status==='failed') return {...common, retry_count:3, max_retries:3,
-      error_message:'模拟批改超时，已达到重试上限，请教师复核。'};
+      error_message:'批改超时，已达到重试上限，请教师复核。'};
     if (status==='pending' || status==='processing') return common;
     const correct=row.student_answer===item.answer;
     const ratio=correct ? 1 : row.student_answer ? 0.5 : 0;

@@ -77,6 +77,20 @@ export async function GET(
     const result = studentResult(questionIds, studentAnswers, gradingTasks);
     const gradingMap = result.latest;
     const gradesPublished = !!assignmentData.grades_published && result.complete && !studentAnswers.some(a=>a.release_pending);
+    function publishedGrade(questionId:number) {
+      const grade=gradesPublished ? gradingMap.get(questionId) : undefined;
+      if (!grade) return null;
+      const revised=grade.teacher_override_score!=null && grade.teacher_override_score!==grade.total_score;
+      return {
+        total_score:grade.teacher_override_score??grade.total_score,
+        ai_score:grade.total_score,
+        full_score:grade.full_score,
+        dimension_scores:revised?null:grade.dimension_scores,
+        annotations:revised?[]:grade.annotations,
+        teacher_comment:grade.teacher_override_comment,
+        status:grade.status,
+      };
+    }
 
     const questionsWithAnswers = questions.map((q) => ({
       // 合并发布门控：成绩未发布时向学生隐藏参考答案(answer)与解析(analysis)，避免泄露
@@ -84,14 +98,7 @@ export async function GET(
       student_answer: answerMap.get(q.id)?.student_answer || null,
       is_submitted: answerMap.get(q.id)?.is_submitted || false,
       submitted_at: answerMap.get(q.id)?.submitted_at || null,
-      grading: gradesPublished && gradingMap.get(q.id) ? {
-        total_score: gradingMap.get(q.id)!.teacher_override_score ?? gradingMap.get(q.id)!.total_score,
-        ai_score: gradingMap.get(q.id)!.total_score,
-        full_score: gradingMap.get(q.id)!.full_score,
-        dimension_scores: gradingMap.get(q.id)!.dimension_scores,
-        annotations: gradingMap.get(q.id)!.annotations,
-        status: gradingMap.get(q.id)!.status,
-      } : null,
+      grading: publishedGrade(q.id),
     }));
 
     const returnComment = studentAnswers.find((a) => a.returned)?.return_comment || null;
@@ -113,13 +120,7 @@ export async function GET(
           student_answer: a.student_answer,
           is_submitted: a.is_submitted,
           returned: a.returned,
-          grading: gradesPublished && gradingMap.get(a.question_id) ? {
-            total_score: gradingMap.get(a.question_id)!.teacher_override_score ?? gradingMap.get(a.question_id)!.total_score,
-            full_score: gradingMap.get(a.question_id)!.full_score,
-            dimension_scores: gradingMap.get(a.question_id)!.dimension_scores,
-            annotations: gradingMap.get(a.question_id)!.annotations,
-            status: gradingMap.get(a.question_id)!.status,
-          } : null,
+          grading: publishedGrade(a.question_id),
         })),
       },
     });

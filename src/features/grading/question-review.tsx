@@ -32,6 +32,7 @@ export interface QuestionDetail {
     status: string;
     teacher_override_score: number | null;
     teacher_override_comment: string | null;
+    pending_review?: {score:number|null;comment:string|null} | null;
     ai_generated_probability: number | null;
   } | null;
 }
@@ -89,17 +90,11 @@ export function QuestionReview({detail,idx}:{detail:QuestionDetail;idx:number}) 
             <span className="min-w-0 whitespace-pre-wrap"><UiLabel>{text}</UiLabel></span>
           </li>)}
         </ul>}
-        <div className="grid gap-3 border-t pt-4 sm:grid-cols-2">
-          <div className="min-w-0 rounded-lg bg-muted p-3">
-            <p className="mb-1 text-xs text-muted-foreground"><UiLabel>学生作答</UiLabel></p>
-            {q.question_type==='attachment' ? <AttachmentReadView value={a?.student_answer || ''}/> :
-              <div className="text-sm font-medium"><RichContentView content={a?.student_answer || '未作答'}/></div>}
-          </div>
-          <div className="min-w-0 rounded-lg bg-accent p-3">
-            <p className="mb-1 text-xs text-primary"><UiLabel>参考答案</UiLabel></p>
-            <p className="whitespace-pre-wrap text-sm font-medium">{q.answer || '—'}</p>
-          </div>
-        </div>
+        <section className="min-w-0 space-y-2 border-t pt-4">
+          <h3 className="text-xs font-medium text-muted-foreground"><UiLabel>学生作答</UiLabel></h3>
+          {q.question_type==='attachment' ? <AttachmentReadView value={a?.student_answer || ''}/> :
+            <div className="rounded-lg bg-muted p-3 text-sm font-medium"><RichContentView content={a?.student_answer || '未作答'}/></div>}
+        </section>
         {!!grade?.annotations?.length && <section className="space-y-2 border-t pt-3 text-sm">
           <h3 className="font-medium"><UiLabel>{objective?'判分依据':'AI 批改详情'}</UiLabel></h3>
           {grade.annotations.map((ann,i)=><div key={i} className="flex items-start gap-3">

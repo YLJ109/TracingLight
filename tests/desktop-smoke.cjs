@@ -122,8 +122,8 @@ async function checkRole(browser, baseURL, role) {
     } else {
       await button('下一题').click();
       await page.getByLabel('教师评语').fill('fixture');
-      page.once('dialog',d=>d.dismiss());
       await button('下一人').click();
+      await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).click();
       assert.equal(await page.getByLabel('教师评语').inputValue(),'fixture');
       const saved=page.waitForResponse(r=>r.url().includes('grade/override'));
       await button('保存修改').click();
@@ -454,7 +454,8 @@ async function smoke(suite,prepare) {
     if (Buffer.isBuffer(prepare)) {
       fs.writeFileSync(env.DATABASE_PATH, prepare, { flag:'wx', mode:0o600 });
     } else {
-      execFileSync(process.execPath,['--import','tsx','src/storage/database/seed.ts'],{env,stdio:'pipe'});
+      const seedArgs=env.TL_SMOKE_SCENARIOS==='1'?['--scenarios','--output',env.DATABASE_PATH]:[];
+      execFileSync(process.execPath,['--import','tsx','src/storage/database/seed.ts',...seedArgs],{env,stdio:'pipe'});
       if (prepare) await prepare(env.DATABASE_PATH);
     }
     env.PORT=await localPort();

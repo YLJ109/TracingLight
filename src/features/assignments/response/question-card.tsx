@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { QUESTION_TYPE_LABELS, DIFFICULTY_LABELS } from '@/lib/labels';
 import { isObjectiveType } from '@/lib/question-order';
 import { htmlToPlainText } from '@/lib/rich-text';
-import { AttachmentAnswerEditor, AttachmentReadView, getQuestionTemplate } from '../attachment-answer';
+import { AttachmentAnswerEditor, AttachmentGuides, AttachmentReadView, getQuestionTemplate, getQuestionTemplateFiles } from '../attachment-answer';
 import { questionOptions } from '../question-options';
 import { Feedback } from './feedback';
 import type { Grading, QuestionDetail, ReceivedPeerReview } from './types';
@@ -60,8 +60,8 @@ function ResponseEditor(props: EditorProps) {
   const uiText=useUiText();
   const {q,grade,value,disabled,change,onUpload}=props;
   if (q.question_type==='attachment') return disabled
-    ? <AttachmentReadView value={value}/>
-    : <AttachmentAnswerEditor value={value} template={getQuestionTemplate(q)} disabled={disabled} onChange={change} onUpload={onUpload}/>;
+    ? <><AttachmentGuides files={getQuestionTemplateFiles(q)}/><AttachmentReadView value={value}/></>
+    : <AttachmentAnswerEditor value={value} template={getQuestionTemplate(q)} templateFiles={getQuestionTemplateFiles(q)} disabled={disabled} onChange={change} onUpload={onUpload}/>;
   if (q.question_type==='judgment' || (isObjectiveType(q.question_type) && questionOptions(q.options).length)) {
     return <Choices {...props}/>;
   }
@@ -86,9 +86,9 @@ export function QuestionCard({number,peers,...props}: EditorProps & {number:numb
     className="min-w-0 scroll-mt-20 scroll-mb-24 lg:scroll-mt-4 focus-visible:ring-2 focus-visible:ring-primary/50">
     <CardContent className="space-y-3 break-words">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-        <span className="flex size-7 items-center justify-center rounded-md bg-accent text-sm font-semibold tabular-nums text-primary">{number}</span>
-        <strong className="text-sm font-medium text-foreground"><UiLabel>{QUESTION_TYPE_LABELS[q.question_type] ?? q.question_type}</UiLabel></strong>
-        <span><UiLabel>{DIFFICULTY_LABELS[q.difficulty] ?? q.difficulty}</UiLabel></span>
+        {q.question_type!=='attachment'&&<span className="flex size-7 items-center justify-center rounded-md bg-accent text-sm font-semibold tabular-nums text-primary">{number}</span>}
+        <strong className="text-sm font-medium text-foreground"><UiLabel>{q.question_type==='attachment'?'实验要求':QUESTION_TYPE_LABELS[q.question_type] ?? q.question_type}</UiLabel></strong>
+        {q.question_type!=='attachment'&&<span><UiLabel>{DIFFICULTY_LABELS[q.difficulty] ?? q.difficulty}</UiLabel></span>}
         {q.knowledge_point && <span className="min-w-0 max-w-[40%] truncate border-l pl-3" title={q.knowledge_point.name}>{q.knowledge_point.name}</span>}
         <span className="ml-auto font-medium tabular-nums">{grade?.full_score??q.default_score}<UiLabel>分</UiLabel></span>
       </header>

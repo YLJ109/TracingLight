@@ -2,9 +2,9 @@
 
 面向高校的课程教学与学习平台。学生可以学习课程、完成作业与考试并订正错题。教师和助教可以组织教学、跟踪进度。成绩由教师复核并公布。
 
-[在线体验](https://m9zkhbptgd.coze.site/) · [产品官网](https://ylj109.github.io/TracingLight/) · [客户端下载](https://github.com/YLJ109/TracingLight/releases) · [部署手册](docs/部署.md) · [回归测试](docs/回归测试清单.md)
+[在线使用](https://m9zkhbptgd.coze.site/) · [产品官网](https://ylj109.github.io/TracingLight/) · [客户端下载](https://github.com/YLJ109/TracingLight/releases) · [部署手册](docs/部署.md) · [回归测试](docs/回归测试清单.md)
 
-![当前版本的溯光学生首页，使用隔离演示数据](docs/screenshots/student-home.png)
+![溯光学生首页](docs/screenshots/student-home.png)
 
 ## 客户端
 

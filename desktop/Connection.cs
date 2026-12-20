@@ -124,6 +124,11 @@ namespace TracingLight {
         internal const string DefaultOrigin="https://m9zkhbptgd.coze.site";
         internal const string DefaultAction="使用默认云端";
         internal const string HelpText="使用默认云端服务，或填写其他溯光 HTTPS 地址。";
+#elif LOCAL_STANDARD
+        const string ProfileDirectory="DesktopLocalStandard";
+        internal const string DefaultOrigin=Desktop.LocalService;
+        internal const string DefaultAction="使用本机服务";
+        internal const string HelpText="确认溯光本地正式版服务正在运行。";
 #else
         const string ProfileDirectory="DesktopRelease";
         internal const string DefaultOrigin=Desktop.LocalService;

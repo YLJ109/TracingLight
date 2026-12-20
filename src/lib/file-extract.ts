@@ -1,72 +1,85 @@
-import { readFile } from 'fs/promises';
-import { extname } from 'path';
+import { readFile, stat } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { extname } from 'node:path';
 import { assignmentAttachmentFile, assignmentAttachmentOwner, attachmentPathPrefix } from './assignment-attachments';
 
-/**
- * 附件题（实验题）文档文本提取 —— 轻量、尽力而为、永不抛错
- *
- * - txt/md/csv/json/xml/html/log 及常见源代码文件扩展名：直接以 utf8 读取文本
- * - 其他（docx/xlsx/pptx/pdf/zip/图片等）二进制：返回「无法直接提取文本」的非致命提示，
- *   文件仍完整落盘供教师下载复核
- * - pdf-parse 若已安装，则对 .pdf 尽力用其提取文本（try/catch 包裹，失败回退提示）
- * - 本模块导出 extractFilesText(files:{path}[]) => Promise<string>，批改管线据此注入 AI 提示词
- */
-const TEXT_EXTENSIONS = new Set([
-  '.txt', '.md', '.csv', '.json', '.xml', '.html', '.htm', '.log',
-  '.c', '.cpp', '.cc', '.h', '.hpp', '.py', '.java',
-  '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.sql',
-  '.sh', '.php', '.go', '.rs', '.rb', '.css', '.yaml', '.yml',
-]);
+export type DocumentBlock = { heading?: string; text?: string; rows?: string[][] };
+export type DocumentPreviewData = {
+  blocks?: DocumentBlock[];
+  slides?: { index: number; texts: string[] }[];
+  sheets?: { index: number; rows: { address: string; value: string }[][] }[];
+  error?: string;
+};
 
-/** 单文件提取文本的上限（避免超大文件/超长文本撑爆提示词） */
-const PER_FILE_LIMIT = 30000;
+const safeText = /^\.(?:txt|md|csv|json|xml|html?|log|c|cpp|cc|h|hpp|py|java|[cm]?js|tsx?|jsx|sql|sh|php|go|rs|rb|css|ya?ml)$/;
+const officeTypes = new Set(['.docx', '.pptx', '.xlsx']);
+const textLimit = 30000;
+const fileLimit = 20 * 1024 * 1024;
 
-function resolveUploadPath(rawPath: string, studentId: number | undefined): string | null {
-  if (!studentId || !rawPath.startsWith(attachmentPathPrefix)) return null;
-  const name = rawPath.slice(attachmentPathPrefix.length);
-  return assignmentAttachmentOwner(name) === studentId ? assignmentAttachmentFile(name) : null;
+function officePreview(bytes: Buffer, kind: string): Promise<DocumentPreviewData> {
+  const local = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python';
+  const python = existsSync(local) ? local : process.platform === 'win32' ? 'python' : 'python3';
+  return new Promise((resolve, reject) => {
+    const child = execFile(python, ['-I', '-B', 'services/documents/document_preview.py', kind], {
+      windowsHide: true, timeout: 15000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
+    }, (error, stdout) => {
+      if (error) return reject(error);
+      try { resolve(JSON.parse(stdout) as DocumentPreviewData); } catch (error) { reject(error); }
+    });
+    child.stdin?.once('error', reject);
+    child.stdin?.end(bytes);
+  });
 }
 
-export async function extractFilesText(files: Array<{ path?: string }>, studentId?: number): Promise<string> {
-  const parts: string[] = [];
-  for (const f of files || []) {
-    const rawPath = String(f?.path || '');
-    const name = rawPath.split('/').pop() || rawPath || '附件';
-    const ext = extname(name).toLowerCase();
-    if (TEXT_EXTENSIONS.has(ext)) {
-      try {
-        const abs = resolveUploadPath(rawPath, studentId);
-        if (!abs) throw new Error('非法路径');
-        const buf = await readFile(abs);
-        parts.push(`\n【${name}】\n${buf.toString('utf8').slice(0, PER_FILE_LIMIT)}`);
-      } catch {
-        parts.push(`\n【${name}】(无法读取文本，可能已被删除，供教师下载复核)`);
+export async function readDocumentPreview(filename: string): Promise<DocumentPreviewData> {
+  if ((await stat(filename)).size > fileLimit) throw new Error('附件过大');
+  const ext = extname(filename).toLowerCase();
+  const bytes = await readFile(filename);
+  if (officeTypes.has(ext)) return officePreview(bytes, ext.slice(1));
+  if (ext === '.pdf') {
+    const { PDFParse } = await import('pdf-parse');
+    const parser = new PDFParse({ data: new Uint8Array(bytes), stopAtErrors: true });
+    try {
+      const parsed = await parser.getText({ first: 40 });
+      let remaining = textLimit;
+      const blocks: DocumentBlock[] = [];
+      for (const page of parsed.pages) {
+        if (remaining <= 0) break;
+        const text = page.text.trim().slice(0, remaining);
+        if (!text) continue;
+        blocks.push({ heading: '第 ' + page.num + ' 页' }, { text });
+        remaining -= text.length;
       }
-      continue;
+      return { blocks };
+    } finally {
+      await parser.destroy();
     }
-
-    // 二进制类：PDF 尽力解析，其余返回提示
-    if (ext === '.pdf') {
-      try {
-        const abs = resolveUploadPath(rawPath, studentId);
-        if (!abs) throw new Error('非法路径');
-        // 动态引入避免在生产打包时被树摇/打包原生依赖；仅当依赖存在时启用
-        const pdfModule: unknown = await import('pdf-parse');
-        const pdfParse = (pdfModule as { default?: unknown })?.default ?? pdfModule;
-        const data = await (pdfParse as (data: Buffer) => Promise<unknown>)(await readFile(abs));
-        const text = String((data && (data as { text?: string }).text) || '').trim();
-        if (text) {
-          parts.push(`\n【${name}】\n${text.slice(0, PER_FILE_LIMIT)}`);
-          continue;
-        }
-      } catch {
-        /* pdf 解析失败 → 走下方提示 */
-      }
-      parts.push(`\n【${name}】(二进制文件：PDF 文本提取失败，供教师下载复核)`);
-      continue;
-    }
-
-    parts.push(`\n【${name}】(二进制文件：无法直接提取文本，供教师下载复核)`);
   }
-  return parts.join('\n').trim();
+  return { blocks: safeText.test(ext) ? [{ text: bytes.toString('utf8').slice(0, textLimit) }] : [] };
+}
+
+export async function extractFilesText(files: Array<{ path?: string }>, ownerId?: number): Promise<string> {
+  const parts: string[] = [];
+  for (const [index, file] of files.entries()) {
+    const path = file.path ?? '';
+    if (!ownerId || !path.startsWith(attachmentPathPrefix)) continue;
+    const id = path.slice(attachmentPathPrefix.length);
+    if (assignmentAttachmentOwner(id) !== ownerId) continue;
+    const absolute = assignmentAttachmentFile(id);
+    if (!absolute) continue;
+    try {
+      const document = await readDocumentPreview(absolute);
+      const text = [
+        ...(document.blocks?.flatMap(block => block.rows?.map(row => row.join(' | ')) ??
+          [block.heading ?? block.text ?? '']) ?? []),
+        ...(document.slides?.flatMap(slide => slide.texts) ?? []),
+        ...(document.sheets?.flatMap(sheet => sheet.rows.map(row => row.map(cell=>cell.address+' '+cell.value).join(' | '))) ?? []),
+      ].join('\n').trim().slice(0, textLimit);
+      if (text) parts.push('【附件 '+(index+1)+'】\n'+text);
+    } catch {
+      // An unreadable attachment supplies no grading evidence.
+    }
+  }
+  return parts.join('\n\n');
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { pendingGradeEdits } from '@/services/grade-review';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { eq, inArray, and } from 'drizzle-orm';
@@ -115,6 +116,8 @@ export async function GET(
     // Merge questions with answers and gradings
     const answerMap = new Map(answers.map((a) => [a.question_id, a]));
     const gradingMap = new Map(latestGradings.map((g) => [g.question_id, g]));
+    const pending=new Map(pendingGradeEdits(db,assignmentId,studentIdNum)
+      .map(({task,record})=>[task.id,{score:record.final_score,comment:record.comment}]));
 
     const details = questions.map((q) => {
       const qId = q.id as number;
@@ -128,7 +131,7 @@ export async function GET(
             : null,
         },
         answer: ans || null,
-        grading: grading || null,
+        grading: grading ? {...grading,pending_review:pending.get(grading.id)??null} : null,
       };
     });
 

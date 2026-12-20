@@ -326,8 +326,8 @@ async function suite({browser,baseURL,checkLayout,loginRole,views}) {
   await click(student,'发送问题');
   await student.getByText(/回复中断/).first().waitFor();
   await student.route('**/api/ai/assistant/session*',route=>route.fulfill({status:503,json:{success:false}}),{times:1});
-  student.once('dialog',d=>d.accept());
   await click(student,'清空对话');
+  await click(student,'确认清空');
   await student.getByText('清空失败，请刷新后重试').first().waitFor();
   await student.getByText(/模拟未完成的消息/).first().waitFor();
   console.log('Recommendation tabs and simulated stream interruption OK');

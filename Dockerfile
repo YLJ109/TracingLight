@@ -2,6 +2,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 ENV PNPM_HOME=/pnpm
 ENV PATH=/pnpm:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-docx && rm -rf /var/lib/apt/lists/*
 RUN npm install --global pnpm@10.11.0
 COPY package.json pnpm-lock.yaml .npmrc ./
 RUN pnpm install --frozen-lockfile

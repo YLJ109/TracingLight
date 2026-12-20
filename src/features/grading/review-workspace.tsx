@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { AsyncState } from '@/components/ui/async-state';
 import { ChoiceField } from '@/components/ui/workspace';
 import { ChevronLeft, ChevronRight, Download, RefreshCw, Sparkles } from 'lucide-react';
@@ -76,7 +77,7 @@ export function ReviewWorkspace({id}:{id:string}) {
   } | null>(null);
 
   const [question,setQuestion]=useState(0);
-  const [draft,setDraft]=useState<{id:number;score:string;comment:string}>();
+  const [draft,setDraft]=useState<{id:number;score:string;comment:string;revision?:string}>();
   const [saving,setSaving]=useState(false);
   const [failed,setFailed]=useState(false);
   const [navFailed,setNavFailed]=useState(false);
@@ -86,25 +87,34 @@ export function ReviewWorkspace({id}:{id:string}) {
   const [returning,setReturning]=useState(false);
   const [confirmAllLoading,setConfirmAllLoading]=useState(false);
   const [regradeLoading,setRegradeLoading]=useState(false);
+  const [confirmation,setConfirmation]=useState<{title:string;description:string;label:string;run:()=>void}>();
+  const confirmationTrigger=useRef<HTMLElement|null>(null);
+  const requestConfirmation=useCallback((next:NonNullable<typeof confirmation>)=>{
+    confirmationTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    setConfirmation(next);
+  },[]);
   const busy=saving||returning||grading||confirmAllLoading||regradeLoading;
   const fetchSeqRef=useRef(0);
-  const discard=useCallback(()=>{
-    if(busy||returnOpen)return false;
-    if(returnComment&&!confirm(localMessage('放弃未提交的退回理由？')))return false;
-    if(draft&&!confirm(localMessage('放弃未保存的复核修改？')))return false;
-    setDraft(undefined);
-    setReturnComment('');
-    return true;
-  },[draft,busy,returnOpen,returnComment]);
+  const navigate=useCallback((action:()=>void)=>{
+    if(busy||returnOpen||confirmation)return;
+    if(!draft&&!returnComment){action();return;}
+    requestConfirmation({
+      title:'放弃未保存的修改？',
+      description:'未保存的评分、评语或退回理由将在离开后清除。',
+      label:'放弃并继续',
+      run:()=>{setDraft(undefined);setReturnComment('');action();},
+    });
+  },[busy,returnOpen,confirmation,draft,returnComment,requestConfirmation]);
   const goToStudent=useCallback((sid:number)=>{
-    if(String(sid)===studentId||!discard())return;
-    ++fetchSeqRef.current;
-    setData(null);
-    setQuestion(0);
-    setReturnComment('');
-    window.history.replaceState(null,'',window.location.pathname+'?studentId='+sid);
-    setStudentId(String(sid));
-  },[studentId,discard]);
+    if(String(sid)===studentId)return;
+    navigate(()=>{
+      ++fetchSeqRef.current;
+      setData(null);
+      setQuestion(0);
+      window.history.replaceState(null,'',window.location.pathname+'?studentId='+sid);
+      setStudentId(String(sid));
+    });
+  },[studentId,navigate]);
 
   useEffect(()=>{
     const controller=new AbortController();
@@ -145,12 +155,12 @@ export function ReviewWorkspace({id}:{id:string}) {
   }, [nav, studentId, goToStudent]);
 
   const goToAssignment=useCallback((aid:number)=>{
-    if(discard())router.push('/teacher/assignments/'+aid+'/grade');
-  },[discard,router]);
+    navigate(()=>router.push('/teacher/assignments/'+aid+'/grade'));
+  },[navigate,router]);
 
   useEffect(()=>{
     function key(e:KeyboardEvent){
-      if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.shiftKey||document.querySelector('[role=dialog],[role=listbox]'))return;
+      if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.shiftKey||document.querySelector('[role=dialog],[role=alertdialog],[role=listbox]'))return;
       if(e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable=true],[role=combobox]'))return;
       if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
       e.preventDefault();
@@ -258,13 +268,12 @@ export function ReviewWorkspace({id}:{id:string}) {
 
   const handleConfirmAll = useCallback(async () => {
     const unconfirmed = (data?.details || []).filter(
-      (d) => d.grading?.status === 'completed' && d.grading.teacher_override_score == null
+      (d) => d.grading?.status === 'completed' && d.grading.teacher_override_score == null && !d.grading.pending_review
     );
     if (unconfirmed.length === 0) {
       toast.info(localMessage('当前没有待确认的评分'));
       return;
     }
-    if(!confirm(localMessage('确认采用当前学生剩余 '+unconfirmed.length+' 题的评分？')))return;
     setConfirmAllLoading(true);
     let ok = 0;
     try {
@@ -291,7 +300,6 @@ export function ReviewWorkspace({id}:{id:string}) {
   // 客观题按规则重算：重刷当前学生全部客观题为 0/满分（回刷历史部分分）
   const handleRegradeObjective = useCallback(async () => {
     if (!studentId) { toast.info(localMessage('请先选择学生')); return; }
-    if(!confirm(localMessage('按规则重新计算当前学生的客观题分数？')))return;
     setRegradeLoading(true);
     try {
       const res = await apiFetch(`/api/teacher/assignments/${id}/regrade-objective`, {
@@ -300,7 +308,8 @@ export function ReviewWorkspace({id}:{id:string}) {
       });
       const json = await res.json();
       if (json.success) {
-        toast.success(localMessage(`已按规则重算 ${json.updated} 道客观题（归零 ${json.correctedToZero}，修正为满分 ${json.correctedToFull}）`));
+        toast.success(localMessage(json.pending_publication?'规则重算已保存，发布成绩后学生可见':
+          `已按规则重算 ${json.updated} 道客观题（归零 ${json.correctedToZero}，修正为满分 ${json.correctedToFull}）`));
         await fetchData();
       } else {
         toast.error(localMessage('重算失败：' + (json.error || '未知错误')));
@@ -313,7 +322,7 @@ export function ReviewWorkspace({id}:{id:string}) {
   }, [id, studentId, fetchData]);
 
   const header=<header className="flex flex-wrap items-center gap-2 max-sm:[&_button]:h-11">
-    <BackButton onClick={()=>{if(discard())router.push('/teacher/assignments');}}/>
+    <BackButton onClick={()=>navigate(()=>router.push('/teacher/assignments'))}/>
     <h1 className="mr-auto min-w-0 flex-1 break-all text-lg font-semibold sm:text-xl"><UiLabel>{nav?.course_title || '作业批改'}</UiLabel></h1>
     <div className="flex items-center gap-1 max-md:order-last max-md:w-full max-md:justify-between">
       <Button variant="ghost" disabled={busy||!nav?.sibling.prev} onClick={()=>nav?.sibling.prev&&goToAssignment(nav.sibling.prev.id)}><ChevronLeft/><UiLabel>上一份作业</UiLabel></Button>
@@ -330,15 +339,42 @@ export function ReviewWorkspace({id}:{id:string}) {
   const {student,details,summary}=data;
   const pos=nav.queue.findIndex(row=>row.studentId===student.id);
   const submitted=details.some(d=>d.answer?.is_submitted);
-  const confirmed=details.filter(d=>d.grading?.teacher_override_score!=null).length;
+  const confirmed=details.filter(d=>d.grading?.teacher_override_score!=null||d.grading?.pending_review).length;
   const detail=details[question];
   const grade=detail?.grading;
   const locked=busy||remaining>0;
   const objective=detail&&isObjectiveType(detail.question.question_type);
   const fixed=objective&&detail.question.question_type!=='fill_blank';
   const changed=!!draft&&draft.id!==grade?.id;
-  const score=draft?.score??String(grade?.teacher_override_score??grade?.total_score??'');
-  const comment=draft?.comment??grade?.teacher_override_comment??'';
+  const score=draft?.score??String(grade?.pending_review?.score??grade?.teacher_override_score??grade?.total_score??'');
+  const comment=draft?.comment??grade?.pending_review?.comment??grade?.teacher_override_comment??'';
+
+  async function suggestReportGrade(){
+    if(!grade||locked||draft||gradingRequest.current)return;
+    const request=new AbortController();
+    gradingRequest.current=request;
+    setGrading(true);
+    try{
+      const response=await apiFetch('/api/teacher/assignments/grade/suggest',{
+        method:'POST',body:JSON.stringify({grading_task_id:grade.id}),signal:request.signal,
+      });
+      const payload=await response.json();
+      if(request.signal.aborted)return;
+      if(!response.ok||!payload.success){
+        toast.error(localMessage(payload.error||'AI 重新批改失败'));
+        if(response.status===409)await fetchData();
+        return;
+      }
+      setDraft({id:grade.id,score:String(payload.data.score),comment:payload.data.comment.slice(0,1000),revision:payload.data.revision});
+    }catch{
+      if(!request.signal.aborted)toast.error(localMessage('AI 重新批改失败，请稍后重试'));
+    }finally{
+      if(gradingRequest.current===request){
+        gradingRequest.current=null;
+        setGrading(false);
+      }
+    }
+  }
 
   async function save(){
     if(!grade||locked)return;
@@ -351,7 +387,7 @@ export function ReviewWorkspace({id}:{id:string}) {
     setSaving(true);
     try{
       const res=await apiFetch('/api/teacher/assignments/grade/override',{
-        method:'POST',body:JSON.stringify({grading_task_id:grade.id,override_score:value,override_comment:comment})
+        method:'POST',body:JSON.stringify({grading_task_id:grade.id,override_score:value,override_comment:comment,expected_revision:draft?.revision})
       });
       const result=await res.json();
       if(!res.ok||!result.success){
@@ -360,13 +396,13 @@ export function ReviewWorkspace({id}:{id:string}) {
         return;
       }
       setDraft(undefined);
-      toast.success(localMessage('已保存第 '+(question+1)+' 题复核结果'));
+      toast.success(localMessage(result.pending_publication?'已保存修订，发布成绩后学生可见':'已保存第 '+(question+1)+' 题复核结果'));
       await fetchData();
     }catch{toast.error(localMessage('保存结果未确认，请刷新后核对'));}
     finally{setSaving(false);}
   }
   function jump(i:number){
-    if(i!==question&&discard())setQuestion(i);
+    if(i!==question)navigate(()=>setQuestion(i));
   }
   return <div className="space-y-4">
     {header}
@@ -384,7 +420,7 @@ export function ReviewWorkspace({id}:{id:string}) {
         <Button size="sm" variant="ghost" disabled={busy||pos>=nav.queue.length-1} onClick={goNextStudent}><UiLabel>下一人</UiLabel><ChevronRight/></Button>
       </div>
     </div>
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_288px] min-[83.125rem]:grid-cols-[192px_minmax(0,1fr)_288px] min-[100rem]:grid-cols-[220px_minmax(0,1fr)_340px]">
+    <div className="grid items-start gap-4 max-md:[&_button]:min-h-11 lg:grid-cols-[minmax(0,1fr)_288px] min-[83.125rem]:grid-cols-[192px_minmax(0,1fr)_288px] min-[100rem]:grid-cols-[220px_minmax(0,1fr)_340px]">
       <StudentQueue rows={nav.queue} current={student.id} select={goToStudent} disabled={busy}/>
       {detail?<div className="min-w-0 space-y-3">
         <QuestionReview detail={detail} idx={question} key={detail.question.id}/>
@@ -419,19 +455,38 @@ export function ReviewWorkspace({id}:{id:string}) {
             <div className="flex items-center justify-between gap-2 text-sm">
               <label htmlFor="score"><UiLabel>{fixed?'规则判分':'教师确认分'}</UiLabel></label>
               <Input className="ml-auto w-20" id="score" type="number" required step="any" min={0} max={grade.full_score}
-                readOnly={fixed} disabled={locked} value={score} onChange={e=>setDraft({id:grade.id,score:e.target.value,comment})}/>
+                readOnly={fixed} disabled={locked} value={score} onChange={e=>setDraft({id:grade.id,score:e.target.value,comment,revision:draft?.revision})}/>
               / {fmt(grade.full_score)}
             </div>
             <p className="text-xs text-muted-foreground"><UiLabel>{objective?'规则评分':'AI 评分'}</UiLabel> {fmt(grade.total_score)} <UiLabel>分 ·</UiLabel> <UiLabel>{grade.teacher_override_score!=null?'已确认':'待确认'}</UiLabel></p>
-            <Textarea rows={3} maxLength={1000} value={comment} disabled={locked} aria-label={uiText("教师评语")} placeholder={uiText("教师评语（可选）")} onChange={e=>setDraft({id:grade.id,score,comment:e.target.value})}/>
-            <Button type="submit" className="w-full" disabled={locked||(!draft&&grade.teacher_override_score!=null)}><UiLabel>{saving?'保存中…':draft?'保存修改':'确认本题评分'}</UiLabel></Button>
+            {draft?.revision&&<p role="status" className="text-xs text-primary"><UiLabel>已填入 AI 建议，请核对评分和评语后保存。</UiLabel></p>}
+            {grade.pending_review&&<p className="text-xs text-warning"><UiLabel>修订待公布</UiLabel></p>}
+            <Textarea rows={3} maxLength={1000} value={comment} disabled={locked} aria-label={uiText("教师评语")} placeholder={uiText("教师评语（可选）")} onChange={e=>setDraft({id:grade.id,score,comment:e.target.value,revision:draft?.revision})}/>
+            <Button type="submit" className="w-full" disabled={locked||(!draft&&(grade.teacher_override_score!=null||!!grade.pending_review))}><UiLabel>{saving?'保存中…':draft?'保存修改':'确认本题评分'}</UiLabel></Button>
             {draft&&<Button type="button" variant="ghost" disabled={locked} className="w-full" onClick={()=>setDraft(undefined)}><UiLabel>放弃修改</UiLabel></Button>}
           </form>:<p className="text-sm text-muted-foreground"><UiLabel>{submitted?'本题尚未批改':'学生尚未提交'}</UiLabel></p>}
         </CardContent></Card>
         {submitted&&<div className="grid gap-2">
+          {detail?.question.question_type==='attachment'&&detail.answer?.is_submitted&&grade?.status==='completed'&&
+            <Button variant="outline" disabled={locked||!!draft} onClick={()=>requestConfirmation({
+              title:'AI 重新批改实验报告？',
+              description:'报告中提取的文字会交给当前配置的 AI 服务生成建议。插图需要教师查阅原件，成绩在您保存前保持原样。',
+              label:'生成批改建议',
+              run:()=>void suggestReportGrade(),
+            })}><Sparkles/><UiLabel>{grading?'AI 批改中…':'AI 重新批改'}</UiLabel></Button>}
           {summary.gradedCount<summary.totalCount&&<Button disabled={locked||!!draft} onClick={handleBatchGrade}><Sparkles/><UiLabel>{remaining||grading?'批改中…':'一键批改'}</UiLabel></Button>}
-          {confirmed<summary.gradedCount&&<Button variant="outline" disabled={locked||!!draft} onClick={handleConfirmAll}><UiLabel>确认剩余</UiLabel> {summary.gradedCount-confirmed} <UiLabel>题评分</UiLabel></Button>}
-          <Button variant="ghost" disabled={locked||!!draft} onClick={handleRegradeObjective}><RefreshCw/><UiLabel>客观题按规则重算</UiLabel></Button>
+          {confirmed<summary.gradedCount&&<Button variant="outline" disabled={locked||!!draft} onClick={()=>requestConfirmation({
+            title:'确认剩余评分？',
+            description:'确认采用当前学生剩余 '+(summary.gradedCount-confirmed)+' 题的评分。',
+            label:'确认评分',
+            run:()=>void handleConfirmAll(),
+          })}><UiLabel>确认剩余</UiLabel> {summary.gradedCount-confirmed} <UiLabel>题评分</UiLabel></Button>}
+          <Button variant="ghost" disabled={locked||!!draft} onClick={()=>requestConfirmation({
+            title:'重新计算客观题评分？',
+            description:'按规则重新计算当前学生的客观题分数。',
+            label:'确认重算',
+            run:()=>void handleRegradeObjective(),
+          })}><RefreshCw/><UiLabel>客观题按规则重算</UiLabel></Button>
           <Dialog open={returnOpen} onOpenChange={v=>{if(!returning)setReturnOpen(v);}}>
             <Button variant="ghost" className="text-warning" disabled={locked||!!draft} onClick={()=>setReturnOpen(true)}><UiLabel>退回重做</UiLabel></Button>
             <DialogContent>
@@ -442,7 +497,30 @@ export function ReviewWorkspace({id}:{id:string}) {
             </DialogContent>
           </Dialog>
         </div>}
+        {detail?.question.answer?.trim()&&<Card>
+          <CardContent className="space-y-2">
+            <h2 className="text-sm font-semibold"><UiLabel>参考答案</UiLabel></h2>
+            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">{detail.question.answer}</p>
+          </CardContent>
+        </Card>}
       </aside>
     </div>
+    <AlertDialog open={!!confirmation} onOpenChange={open=>{if(!open)setConfirmation(undefined);}}>
+      <AlertDialogContent onCloseAutoFocus={event=>{
+        if(confirmationTrigger.current?.isConnected){
+          event.preventDefault();
+          confirmationTrigger.current.focus();
+        }
+      }}>
+        <AlertDialogHeader>
+          <AlertDialogTitle><UiLabel>{confirmation?.title}</UiLabel></AlertDialogTitle>
+          <AlertDialogDescription><UiLabel>{confirmation?.description}</UiLabel></AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel><UiLabel>取消</UiLabel></AlertDialogCancel>
+          <AlertDialogAction onClick={()=>{if(!busy)confirmation?.run();}}><UiLabel>{confirmation?.label}</UiLabel></AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 }

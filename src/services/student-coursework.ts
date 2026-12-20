@@ -2,7 +2,7 @@ import { canStart } from '@/lib/exam-core';
 import { studentResult } from '@/lib/student-assignment';
 import type { Work } from '@/features/assignments/work-state';
 import { getDb } from '@/storage/database/db';
-import { assignment, answer, gradingTask, course, exam, examEnroll, examAttempt } from '@/storage/database/shared/schema';
+import { assignment, answer, gradingTask, course, exam, examEnroll, examAttempt, question } from '@/storage/database/shared/schema';
 import { eq, desc, and, inArray, ne } from 'drizzle-orm';
 import { studentCourseIds } from '@/lib/course-access';
 
@@ -38,6 +38,14 @@ export function studentWork(sid:number, now=Date.now()) {
       total_score: gradingTask.total_score, teacher_override_score: gradingTask.teacher_override_score,
     }).from(gradingTask).where(and(eq(gradingTask.student_id,sid), eq(gradingTask.status, 'completed'),
       inArray(gradingTask.assignment_id, ids))).all();
+    // 实验报告作业：题目中含 attachment（实验题）即打标签，列表展示用。
+    const allQuestionIds = [...new Set(assignments.flatMap(a => (a.question_ids as number[]) || []))];
+    const labQuestionIds = new Set<number>();
+    if (allQuestionIds.length) {
+      const rows = db.select({ id: question.id, type: question.question_type })
+        .from(question).where(inArray(question.id, allQuestionIds)).all();
+      for (const row of rows) if (row.type === 'attachment') labQuestionIds.add(row.id);
+    }
     return assignments.map(asgn => {
       const questions = (asgn.question_ids as number[]) || [];
       const questionCount = questions.length;
@@ -68,6 +76,7 @@ export function studentWork(sid:number, now=Date.now()) {
         start_time: asgn.start_time,
         end_time: asgn.end_time,
         question_count: questionCount,
+        is_lab_report: questions.some(id => labQuestionIds.has(id)),
         status,
         my_score: (allGraded && gradesPublished) ? myScore ?? undefined : undefined,
         grades_published: gradesPublished,

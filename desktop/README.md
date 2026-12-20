@@ -12,6 +12,10 @@
 
 ## 同机部署
 
+首次构建本地双版本时，设置 `$env:TL_DESKTOP_BUILD_DIR='data/cache/desktop-standard-build'` 后执行 `pnpm build`，再执行 `./desktop/build.ps1 -LocalStandard` 构建正式版客户端。用 `./desktop/shortcuts.ps1 -Demo` 和 `./desktop/shortcuts.ps1 -Standard` 创建相应的桌面快捷方式。演示账号可在演示版登录页快捷填入，教师允许的演示考试可跳过摄像头。
+
+本地正式版只监听回环地址，可以手动使用同一套演示账号登录。首次生成的考试不允许跳过摄像头，教师可以按场次修改。两版首次启动时分别创建数据库、会话密钥和文件目录，分别保存到 `data/desktop-demo` 与 `data/desktop-standard`。原有项目数据保留。两版使用 5000 端口，切换前请退出正在运行的版本。
+
 先用 `setup.bat` 完成本机部署，安装客户端或构建开发版后，使用 PowerShell 7 执行 `./desktop/shortcuts.ps1`。仅在演示环境加 `-Demo`。两个快捷方式调用项目目录中的 `desktop/launch.ps1`，依赖本机 Node.js 和生产构建，无需 Docker。移动项目或更换 PowerShell 路径后需重新创建快捷方式。
 
 | 入口 | 启动与退出 |

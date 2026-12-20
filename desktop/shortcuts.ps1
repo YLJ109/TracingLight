@@ -1,6 +1,7 @@
 #Requires -Version 7.2
-param([switch]$Demo)
+param([switch]$Demo,[switch]$Standard)
 $ErrorActionPreference='Stop'
+if ($Demo -and $Standard) { throw '请选择一个本地工作区。' }
 $bin=Join-Path $PSScriptRoot 'bin'
 $root=Split-Path $PSScriptRoot -Parent
 $icon=Join-Path $env:LOCALAPPDATA 'Programs/TracingLight/TracingLight-rounded.ico'
@@ -12,8 +13,13 @@ New-Item -ItemType Directory -Force -Path $bin | Out-Null
 & $compiler /nologo /target:winexe /utf8output /codepage:65001 "/win32icon:$icon" "/win32manifest:$PSScriptRoot\app.manifest" "/out:$target" (Join-Path $PSScriptRoot 'Launcher.cs')
 if ($LASTEXITCODE) { throw '编译启动器失败。' }
 $shell=New-Object -ComObject WScript.Shell
-foreach ($mode in '直接启动','带终端') {
-    $name=if ($mode -eq '直接启动') { '溯光.lnk' } else { '溯光（带终端）.lnk' }
+$modes=if($Standard){@('正式版')}else{@('直接启动','带终端')}
+foreach ($mode in $modes) {
+    $name=switch ($mode) {
+        '正式版' { '溯光（本地正式版）.lnk' }
+        '带终端' { '溯光（带终端）.lnk' }
+        default { if ($Demo) { '溯光（独立工作区）.lnk' } else { '溯光.lnk' } }
+    }
     $path=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) $name
     $link=$shell.CreateShortcut($path)
     if ((Test-Path -LiteralPath $path) -and $link.TargetPath -ne $target -and
@@ -25,6 +31,7 @@ foreach ($mode in '直接启动','带终端') {
     $options='"'+(Get-Process -Id $PID).Path+'"'
     if ($mode -eq '带终端') { $options+=' -Terminal' }
     if ($Demo) { $options+=' -Demo' }
+    if ($Standard) { $options+=' -Standard' }
     $link.Arguments=$options
     $link.IconLocation="$icon,0"
     $link.Save()

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/storage/database/db';
 import { answer, assignment, gradingTask, question, gradingConfig, user, course } from '@/storage/database/shared/schema';
+import { pendingGradeEdits } from './grade-review';
 
 type Reader = Pick<ReturnType<typeof getDb>, 'select'>;
 
@@ -26,4 +27,13 @@ export function currentGrades(db: Reader, assignmentId: number, studentId: numbe
   return JSON.stringify(db.select().from(gradingTask).where(and(
     eq(gradingTask.assignment_id, assignmentId), eq(gradingTask.student_id, studentId), eq(gradingTask.question_id, questionId),
   )).all().sort((a, b) => a.id - b.id));
+}
+
+export function gradingReviewRevision(db: Reader, assignmentId: number, studentId: number, questionId: number): string {
+  return createHash('sha256')
+    .update(gradingVersion(db, assignmentId, studentId, questionId))
+    .update(currentGrades(db, assignmentId, studentId, questionId))
+    .update(JSON.stringify(pendingGradeEdits(db,assignmentId,studentId)
+      .filter(({task})=>task.question_id===questionId).map(({record})=>record)))
+    .digest('hex');
 }

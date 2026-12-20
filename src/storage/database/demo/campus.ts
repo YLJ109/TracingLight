@@ -113,7 +113,7 @@ export function resources({ date: fmtDate }: DemoContext) {
   ]).run();
   db.insert(auditLog).values({
     operator_id: 13, operator_name: DEMO_ADMIN.real_name, action: 'initialize_demo',
-    target_type: 'system', detail: '创建教学演示数据',
+    target_type: 'system', detail: '初始化教学数据',
   }).run();
   db.insert(notification).values([
     { user_id: 3, type: 'assignment', title: '新作业发布', content: '请在作业列表中查看本周任务和截止时间', link: '/student/assignments', is_read: false },

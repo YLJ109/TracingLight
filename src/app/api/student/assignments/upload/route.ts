@@ -27,8 +27,8 @@ const ALLOWED_EXT = new Set([
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await requireAuth(request, 'student');
-    if (!user) return NextResponse.json({ error: '未登录' }, { status: 401 });
+    const user = await requireAuth(request);
+    if (!user || (user.role !== 'student' && user.role !== 'teacher')) return NextResponse.json({ error: '无权上传附件' }, { status: user ? 403 : 401 });
 
     // 依据 Content-Length 预检总大小（防超大上传占用内存），上限 = 5*20MB + 一些余量
     const contentLength = Number(request.headers.get('content-length') || 0);

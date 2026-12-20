@@ -1,5 +1,6 @@
 'use client';
 
+import { ConfirmAction } from '@/features/admin/confirm-action';
 import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -58,9 +59,9 @@ function CourseView({initialCourse}:{initialCourse:string}) {
       return next;
     });
   }
+  const [deleteId,setDeleteId]=useState<number>();
   async function modify(ids:number[],action:{locked:boolean}|{difficulty:string}|'delete'){
     if(busy||!ids.length)return;
-    if(action==='delete'&&!window.confirm(localMessage('确定要从题库删除这道题目吗？')))return;
     setBusy(true);
     try {
       const response=action==='delete'
@@ -69,6 +70,7 @@ function CourseView({initialCourse}:{initialCourse:string}) {
           body:JSON.stringify({ids,op:'locked' in action?'set_locked':'set_difficulty',...action})});
       const data=await response.json();
       if(!response.ok||!data.success)return toast.error(localMessage(data.error||'操作失败，请重试'));
+      if(action==='delete')setDeleteId(undefined);
       select(ids,false);
       toast.success(localMessage(action==='delete'?'题目已删除':'已更新 '+ids.length+' 道题'));
       await refresh();
@@ -77,6 +79,10 @@ function CourseView({initialCourse}:{initialCourse:string}) {
   }
   const activeCourse=course||String(points.find(k=>String(k.id)===point)?.course_id??'');
   return <PageFrame>
+    {deleteId!==undefined&&<ConfirmAction title='删除题目' action='确认删除' busy={busy} destructive
+      onClose={()=>setDeleteId(undefined)} onConfirm={()=>void modify([deleteId],'delete')}>
+      <UiLabel>确定要从题库删除这道题目吗？</UiLabel>
+    </ConfirmAction>}
     <Toolbar className="grid grid-cols-2 sm:flex">
       <SearchField className="col-span-2 w-full sm:min-w-44 sm:flex-1" maxLength={200} value={query}
         placeholder={uiText("搜索题目内容")} onChange={e=>filter({},e.target.value)}/>
@@ -124,7 +130,7 @@ function CourseView({initialCourse}:{initialCourse:string}) {
           <p><UiLabel>没有符合条件的题目</UiLabel></p><Button variant="outline" onClick={reset}><UiLabel>清除筛选</UiLabel></Button>
         </div>:<>
           <QuestionRows {...{questions,busy,selected}} toggle={id=>select([id],!selected.has(id))}
-            edit={question=>setEditor({question})} lock={q=>modify([q.id],{locked:!q.locked})} remove={id=>modify([id],'delete')}/>
+            edit={question=>setEditor({question})} lock={q=>modify([q.id],{locked:!q.locked})} remove={setDeleteId}/>
           {total>pageSize&&<div className="border-t p-3">
             <Pager page={page} size={pageSize} total={total} onChange={v=>{
               setPage(v);

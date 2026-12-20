@@ -258,7 +258,7 @@ export default function LoginPage() {
             <SheetTrigger asChild>
               <button disabled={loading} className="flex min-h-11 items-center gap-1.5 text-primary hover:underline">
                 <Users className="w-4 h-4" />
-                <span className="font-medium"><UiLabel>切换演示账号</UiLabel></span>
+                <span className="font-medium"><UiLabel>选择账号</UiLabel></span>
                 <span className="text-xs text-primary bg-accent px-1.5 py-0.5 rounded-md">
                   {filterUsers.length}
                 </span>
@@ -266,7 +266,7 @@ export default function LoginPage() {
             </SheetTrigger>
             <SheetContent side="left" className="w-full max-w-[380px] sm:max-w-[380px] flex flex-col overflow-y-auto">
               <SheetHeader className="flex-shrink-0">
-                <SheetTitle><UiLabel>切换演示用户</UiLabel></SheetTitle>
+                <SheetTitle><UiLabel>选择登录账号</UiLabel></SheetTitle>
               </SheetHeader>
               <div className="space-y-1 overflow-y-auto flex-1 min-h-0 px-3 pb-6">
                 {filterUsers.map((user) => (

@@ -71,6 +71,6 @@ test('authorized exam captures are scoped, rate limited and expire in a day',asy
   } finally {
     closeDb();
     process.chdir(cwd);
-    rmSync(dir,{recursive:true,force:true});
+    rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});
   }
 });

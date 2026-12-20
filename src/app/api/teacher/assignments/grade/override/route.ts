@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
-import { gradingTask, reviewRecord, assignment, notification, errorBook, answer } from '@/storage/database/shared/schema';
+import { gradingTask, assignment } from '@/storage/database/shared/schema';
 import { requireAuth } from '@/lib/server-auth';
-import { eq, and } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { htmlToPlainText } from '@/lib/rich-text';
-import { syncMasteryFromGrading } from '@/lib/mastery-sync';
+import { applyGradeEdit, currentReviewAnswer, stageGradeEdit } from '@/services/grade-review';
 import { canGradeRoster } from '@/lib/teacher-scope';
 import { gradeObjectiveQuestion } from '@/lib/objective-grading';
+import { gradingReviewRevision } from '@/services/grading-version';
 
 /** 规则引擎可「确定判定」的客观题（选择/判断），其结果非 null，可强制 0 或满分 */
 const OBJ_DETERMINISTIC = new Set(['single_choice', 'judgment', 'multiple_choice', 'multi_choice']);
@@ -33,7 +34,8 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json().catch(()=>null);
     if (!body || !Number.isSafeInteger(body.grading_task_id) || body.grading_task_id < 1 ||
-        (body.override_comment !== undefined && typeof body.override_comment !== 'string')) {
+        (body.override_comment !== undefined && typeof body.override_comment !== 'string') ||
+        (body.expected_revision !== undefined && (typeof body.expected_revision !== 'string' || !/^[a-f0-9]{64}$/.test(body.expected_revision)))) {
       return NextResponse.json({error:'请检查批改记录和评语'}, {status:400});
     }
     const { grading_task_id, override_score, override_comment } = body;
@@ -52,13 +54,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '无权修改该成绩' }, { status: 403 });
     }
 
-    const current = db.select().from(answer).where(and(
-      eq(answer.id,task.answer_id), eq(answer.student_id,task.student_id),
-      eq(answer.assignment_id,task.assignment_id), eq(answer.question_id,task.question_id),
-      eq(answer.is_submitted,true), eq(answer.returned,false),
-    )).get();
-    if (task.status !== 'completed' || !current || (current.student_answer ?? '') !== (task.student_answer ?? '') ||
-        (current.submitted_at && task.completed_at && Date.parse(current.submitted_at)>Date.parse(task.completed_at))) return NextResponse.json({error:'批改记录已失效，请刷新后重试'},{status:409});
+    if (!currentReviewAnswer(db,task)) return NextResponse.json({error:'批改记录已失效，请刷新后重试'},{status:409});
+    if (body.expected_revision && body.expected_revision !== gradingReviewRevision(db, task.assignment_id, task.student_id, task.question_id)) {
+      return NextResponse.json({ error: '答卷或评分已变化，请重新生成建议后复核' }, { status: 409 });
+    }
     const fullScore = Number(task?.full_score) || 0;
 
     const data: {teacher_override_score?:number;teacher_override_comment?:string} = {};
@@ -88,79 +87,15 @@ export async function POST(request: NextRequest) {
     if (!Object.keys(data).length) return NextResponse.json({error:'无修改内容'},{status:400});
     const scoreChanged = data.teacher_override_score !== undefined && data.teacher_override_score !== task.teacher_override_score;
     const commentChanged = data.teacher_override_comment !== undefined && safeComment !== (task.teacher_override_comment ?? '');
-    if (!scoreChanged && !commentChanged) return NextResponse.json({success:true});
+    if (!asgn.published && !scoreChanged && !commentChanged) return NextResponse.json({success:true});
 
-    // 覆盖分 + 复核留痕在同一事务内，杜绝部分生效
-    db.transaction((tx) => {
-      tx.update(gradingTask)
-        .set(data)
-        .where(eq(gradingTask.id, Number(grading_task_id)))
-        .run();
-
-      const finalScore = data.teacher_override_score ?? task.teacher_override_score ?? task.total_score;
-
-      tx.insert(reviewRecord).values({
-        grading_task_id: Number(grading_task_id),
-        reviewer_id: user.userId,
-        reviewer_role: 'teacher',
-        action: 'modify',
-        ai_score: task.total_score,
-        final_score: finalScore,
-        comment: safeComment,
-      }).run();
-      // 教师改分后回写掌握度：以确认后的得分为准，保持能力画像与最终成绩一致
-      if (scoreChanged && data.teacher_override_score !== (task.teacher_override_score ?? task.total_score)) {
-        const finalScore = data.teacher_override_score as number;
-        const full = fullScore || task.full_score || 0;
-        const isCorrect = full > 0 ? finalScore / full >= 0.6 : false;
-        syncMasteryFromGrading({
-          studentId: task.student_id,
-          knowledgePointId: task.knowledge_point_id,
-          score: finalScore,
-          fullScore: full,
-          isCorrect,
-        });
-
-        // 错题本口径对齐（与 recordGrading / regrade-objective 一致）：
-        // 改判为满分 → 移除该题错题，避免改对后废错题滞留；改判为低于满分且已作答 → 确保收录待复习。
-        // 仅在有作答时收录（空答只计 0 分不进错题本）。
-        if (task.question_id != null) {
-          const scope = and(
-            eq(errorBook.student_id, task.student_id),
-            eq(errorBook.question_id, task.question_id),
-            eq(errorBook.assignment_id, task.assignment_id),
-          );
-          const eb = (tx.select({ id: errorBook.id }).from(errorBook).where(scope).limit(1).all());
-          if (finalScore >= full && full > 0) {
-            if (eb[0]) tx.delete(errorBook).where(eq(errorBook.id, eb[0].id)).run();
-          } else if (task.student_answer?.trim() && !eb[0]) {
-            tx.insert(errorBook).values({
-              student_id: task.student_id,
-              question_id: task.question_id,
-              knowledge_point_id: task.knowledge_point_id,
-              assignment_id: task.assignment_id,
-              grading_task_id: task.id,
-              student_answer: task.student_answer || '',
-              correct_answer: task.reference_answer ?? '',
-              error_type: 'wrong',
-              review_status: 'pending',
-              review_count: 0,
-              next_review_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' '),
-            }).run();
-          }
-        }
-      }
-
-      if (asgn.published) {
-        tx.insert(notification).values({
-          user_id: task.student_id, type: 'grade', title: '成绩已更新',
-          content: '《' + asgn.title + '》教师已复核你的作答' + (safeComment ? '：' + safeComment.slice(0,50) : '，快去查看'),
-          link: '/student/assignments/' + task.assignment_id,
-        }).run();
-      }
+    const pendingPublication=db.transaction(tx=>{
+      if (asgn.published) return stageGradeEdit(tx,task,user.userId,data);
+      applyGradeEdit(tx,task,user.userId,data);
+      return false;
     });
     saveDb();
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, pending_publication: pendingPublication });
   } catch (e) {
     console.error('Grade override error:', e instanceof Error ? e.name : 'UnknownError');
     return NextResponse.json({ error: '修改失败' }, { status: 500 });

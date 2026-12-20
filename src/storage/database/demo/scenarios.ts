@@ -5,6 +5,7 @@ import type { DemoContext } from './context';
 import { assignmentStates } from './assignment-states';
 import { examStates } from './exam-states';
 import { learningStates } from './learning-states';
+import { addLabReports } from './lab-reports';
 
 function communication({ at }: DemoContext) {
   const db = getDb();
@@ -39,4 +40,6 @@ export function addScenarios(ctx: DemoContext) {
   examStates(ctx);
   learningStates(ctx);
   communication(ctx);
+  // 实验报告演示数据（真实指导书 + 已批改的学生报告），供在线预览/AI 反馈验收。
+  addLabReports(ctx);
 }

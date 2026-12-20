@@ -56,7 +56,7 @@ export default function AdminBackup() {
   }
   return <PageFrame>
     <Toolbar>
-      <p className="text-sm text-muted-foreground"><UiLabel>仅备份数据库。快照含账号和教学数据，请妥善保管。</UiLabel></p>
+      <p className="text-sm text-muted-foreground"><UiLabel>新快照包含数据库和上传文件。请妥善保管备份目录。</UiLabel></p>
       <Button className="ml-auto" disabled={!!busy} onClick={()=>run('backup')}><DatabaseBackup/><UiLabel>{busy==='backup'?'创建中…':'创建快照'}</UiLabel></Button>
     </Toolbar>
     {busy && busy!=='backup' && <p role="status" className="text-sm"><UiLabel>正在校验快照…</UiLabel></p>}
@@ -67,7 +67,7 @@ export default function AdminBackup() {
         {!items.length?<AsyncState state="empty" minHeight="min-h-60" emptyTitle="还没有快照" emptyDescription="创建首份快照后，可在此下载或恢复到独立副本。"/>:
           <ul className="divide-y">{items.slice((current-1)*10,current*10).map(id=><li key={id} className="flex flex-wrap items-center gap-2 px-4 py-3">
             <code className="mr-auto break-all text-sm">{id}</code>
-            <Button variant="outline" disabled={!!busy} onClick={()=>run('download',id)}><Download/><UiLabel>校验并下载</UiLabel></Button>
+            <Button variant="outline" disabled={!!busy} onClick={()=>run('download',id)}><Download/><UiLabel>校验并下载</UiLabel><span aria-hidden="true" className="text-xs text-muted-foreground">DB</span></Button>
             <Button variant="outline" disabled={!!busy} onClick={()=>setTarget(id)}><UiLabel>恢复到新库</UiLabel></Button>
           </li>)}</ul>}
       </Panel>}

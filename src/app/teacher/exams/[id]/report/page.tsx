@@ -1,5 +1,6 @@
 'use client';
 
+import { ConfirmAction } from '@/features/admin/confirm-action';
 import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
 import { AsyncState } from '@/components/ui/async-state';
 import { PageFrame, MetricStrip } from '@/components/ui/workspace';
@@ -57,6 +58,7 @@ export default function ExamReportPage() {
   const [appeals, setAppeals] = useState<Appeal[]>([]);
   const [loadError,setLoadError]=useState('');
   const [loading, setLoading] = useState(true);
+  const [confirmPublish,setConfirmPublish]=useState(false);
   const [publishing, setPublishing] = useState(false);
   const [q, setQ] = useState('');
   const [sortAsc, setSortAsc] = useState(true);
@@ -92,12 +94,13 @@ export default function ExamReportPage() {
   const refresh = () => { loadReport(true); loadAppeals(true); };
 
   const publish = async () => {
-    if(!confirm(localMessage('公布后，报考学生可查看成绩及答案。确认公布？')))return;
+    if(publishing)return;
     setPublishing(true);
     try {
       const res = await apiFetch(`/api/teacher/exams/${id}/publish-grades`, { method: 'POST' });
       const j = await res.json();
       if (!res.ok) { toast.error(localMessage(j.error || '公布失败')); return; }
+      setConfirmPublish(false);
       toast.success(localMessage('成绩已公布'));
       loadReport(true);
     } catch { toast.error(localMessage('网络异常')); } finally {setPublishing(false);}
@@ -172,6 +175,10 @@ export default function ExamReportPage() {
 
   return (
     <PageFrame>
+      {confirmPublish&&<ConfirmAction title='公布考试成绩' action='确认公布' busy={publishing}
+        onClose={()=>setConfirmPublish(false)} onConfirm={()=>void publish()}>
+        <UiLabel>公布后，报考学生可查看成绩及答案。</UiLabel>
+      </ConfirmAction>}
       <SetActiveNav href="/teacher/exams" />
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3">
         <BackButton to="/teacher/exams" />
@@ -195,7 +202,7 @@ export default function ExamReportPage() {
             </TabsList>
             <div className="flex-1" />
             {!payload.exam.grades_published ? (
-              <Button onClick={publish} disabled={publishing||payload.exam.status!=='closed'||!payload.summary.submitted||payload.summary.submitted>payload.summary.graded} className="bg-primary  cursor-pointer">
+              <Button onClick={()=>setConfirmPublish(true)} disabled={publishing||payload.exam.status!=='closed'||!payload.summary.submitted||payload.summary.submitted>payload.summary.graded} className="bg-primary  cursor-pointer">
                 <Megaphone className="w-4 h-4 mr-1.5" /><UiLabel>{publishing ? '公布中…' : '公布成绩'}</UiLabel>
               </Button>
             ) : (

@@ -210,6 +210,10 @@ export async function POST(req: NextRequest) {
     const parsed=createInput.safeParse(await req.json().catch(()=>null));
     if(!parsed.success)return NextResponse.json({error:'请检查课程、知识点、题型、分值及题目内容'},{status:400});
     const {experiment_template,...fields}=parsed.data;
+    // 实验题的 options 由前端构造为 {template, templateFiles}；保留老师上传的模板/参考文件元数据。
+    const incomingOptions = fields.options as { templateFiles?: unknown } | undefined;
+    const templateFiles = incomingOptions && typeof incomingOptions === 'object' && Array.isArray(incomingOptions.templateFiles)
+      ? incomingOptions.templateFiles : undefined;
     const myCourseIds=await getTeacherCourseIds(authUser.userId);
     const topicCourse=await kpCourseId(fields.knowledge_point_id);
     if(!topicCourse)return NextResponse.json({error:'知识点不存在'},{status:404});
@@ -221,7 +225,7 @@ export async function POST(req: NextRequest) {
     if(issue)return NextResponse.json({error:issue},{status:400});
     const data=db.insert(question).values({
       ...fields,course_id:courseId,source:fields.source??'manual',
-      options:experiment_template?{template:experiment_template}:fields.options,
+      options:experiment_template?{template:experiment_template,...(templateFiles?{templateFiles}:{})}:fields.options,
     }).returning().get();
     saveDb();
 
@@ -242,6 +246,9 @@ export async function PUT(req: NextRequest) {
     const parsed=editInput.safeParse(await req.json().catch(()=>null));
     if(!parsed.success)return NextResponse.json({error:'题目参数无效，请检查题型、分值和内容'},{status:400});
     const {id,experiment_template,...updates}=parsed.data;
+    const incomingOptions = updates.options as { templateFiles?: unknown } | undefined;
+    const templateFiles = incomingOptions && typeof incomingOptions === 'object' && Array.isArray(incomingOptions.templateFiles)
+      ? incomingOptions.templateFiles : undefined;
     const myCourseIds=await getTeacherCourseIds(authUser.userId);
     const current=db.select().from(question).where(and(eq(question.id,id),eq(question.is_active,true))).get();
     if(!current || !myCourseIds.includes(current.course_id))
@@ -252,7 +259,7 @@ export async function PUT(req: NextRequest) {
     if(!myCourseIds.includes(next.course_id)||!myCourseIds.includes(topicCourse))
       return NextResponse.json({error:'无权使用所选课程或知识点'},{status:403});
     if(topicCourse!==next.course_id)return NextResponse.json({error:'知识点不属于所选课程'},{status:400});
-    if(experiment_template)updates.options={template:experiment_template};
+    if(experiment_template)updates.options={template:experiment_template,...(templateFiles?{templateFiles}:{})};
     if(!Object.keys(updates).length)return NextResponse.json({error:'未提供修改内容'},{status:400});
     const issue=questionIssue({...current,...updates});
     if(issue)return NextResponse.json({error:issue},{status:400});

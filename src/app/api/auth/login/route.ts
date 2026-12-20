@@ -87,7 +87,8 @@ export async function POST(request: NextRequest) {
     }
 
     // 校验密码
-    const disabledDemoPassword = !demoEnabled() &&
+    const localDesktopAccounts = process.env.TL_LOCAL_DESKTOP_MODE === 'standard' && process.env.TL_HOST === '127.0.0.1';
+    const disabledDemoPassword = !demoEnabled() && !localDesktopAccounts &&
       builtInDemoNames.has(username) && password === demoPassword(username);
     if (disabledDemoPassword || !verifyPassword(password, userData.password || '')) {
       return NextResponse.json({ error: '用户名或密码错误' }, { status: 401 });

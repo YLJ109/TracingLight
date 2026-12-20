@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/storage/database/db';
 import { hasPendingRelease } from '@/lib/visible-errors';
-import { assignment, course, answer } from '@/storage/database/shared/schema';
+import { assignment, course, answer, reviewRecord } from '@/storage/database/shared/schema';
+import { applyGradeEdit, currentReviewAnswer, pendingGradeEdits } from '@/services/grade-review';
+import { canGradeRoster } from '@/lib/teacher-scope';
 import { rosterStats } from '@/services/assignment-roster';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { eq, and } from 'drizzle-orm';
@@ -26,7 +28,8 @@ export async function GET(
     const { id } = await params;
     const row = getOwnedAssignment(user.userId, Number(id));
     if (!row) return NextResponse.json({ error: '作业不存在或无权限' }, { status: 404 });
-    return NextResponse.json({ success: true, grades_published: !!row.grades_published && !hasPendingRelease(row.id) });
+    return NextResponse.json({ success: true, grades_published: !!row.grades_published &&
+      !hasPendingRelease(row.id) && !pendingGradeEdits(getDb(),row.id).length });
   } catch (e) {
     if (e && typeof (e as { status?: number }).status === 'number') return e as NextResponse;
     console.error('Get publish-grades error:', e);
@@ -49,7 +52,9 @@ export async function POST(
     const row = getOwnedAssignment(user.userId, assignmentId);
     if (!row) return NextResponse.json({ error: '作业不存在或无权限' }, { status: 404 });
 
-    if (row.grades_published && !hasPendingRelease(assignmentId)) return NextResponse.json({ success: true, grades_published: true });
+    if (row.grades_published && !hasPendingRelease(assignmentId) && !pendingGradeEdits(getDb(),assignmentId).length) {
+      return NextResponse.json({ success: true, grades_published: true });
+    }
     const students = rosterStats(user.userId, row.course_id, assignmentId, (row.question_ids as number[]) || []);
     const unfinished = students.filter(student => student.status === 'submitted').length;
     if (unfinished) {
@@ -60,6 +65,20 @@ export async function POST(
     }
 
     getDb().transaction(tx=>{
+      const applied=new Set<number>();
+      for (const {record,task} of pendingGradeEdits(tx,assignmentId)) {
+        if (applied.has(task.id) || !currentReviewAnswer(tx,task) ||
+            !canGradeRoster(user.userId,assignmentId,[task.student_id])) {
+          tx.update(reviewRecord).set({action:'revision_superseded'}).where(eq(reviewRecord.id,record.id)).run();
+          continue;
+        }
+        applyGradeEdit(tx,task,user.userId,{
+          teacher_override_score:record.final_score??undefined,
+          teacher_override_comment:record.comment??undefined,
+        },row.grades_published?row.title:undefined);
+        applied.add(task.id);
+        tx.update(reviewRecord).set({action:'revision_published'}).where(eq(reviewRecord.id,record.id)).run();
+      }
       tx.update(assignment).set({ grades_published: true }).where(eq(assignment.id, assignmentId)).run();
       tx.update(answer).set({release_pending:false}).where(and(eq(answer.assignment_id,assignmentId),eq(answer.release_pending,true))).run();
     });

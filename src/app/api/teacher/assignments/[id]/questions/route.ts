@@ -5,6 +5,7 @@ import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { eq, inArray } from 'drizzle-orm';
 import { hasPendingRelease } from '@/lib/visible-errors';
+import { pendingGradeEdits } from '@/services/grade-review';
 import { assignment, question, knowledgePoint, course } from '@/storage/database/shared/schema';
 
 
@@ -45,7 +46,7 @@ export async function GET(
 
     const assignmentWithCourse = {
       ...asgn,
-      grades_published:!!asgn.grades_published && !hasPendingRelease(assignmentId),
+      grades_published:!!asgn.grades_published && !hasPendingRelease(assignmentId) && !pendingGradeEdits(db,assignmentId).length,
       course: courseRow ? { name: courseRow.name } : null,
     };
 

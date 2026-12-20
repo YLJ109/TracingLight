@@ -1,9 +1,40 @@
 #Requires -Version 7.2
-param([switch]$Terminal,[switch]$Demo,[switch]$Shortcut)
+param([switch]$Terminal,[switch]$Demo,[switch]$Shortcut,[switch]$Standard)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
-if ($Demo) { $env:TL_ENABLE_DEMO_LOGIN='true' }
+if ($Demo) {
+    $env:TL_ENABLE_DEMO_LOGIN='true'
+    $env:TL_LOCAL_DESKTOP_MODE='demo'
+}
+if ($Demo -and $Standard) { throw '请选择一个本地工作区。' }
+if ($Standard) {
+    $env:TL_ENABLE_DEMO_LOGIN='false'
+    $env:TL_LOCAL_DESKTOP_MODE='standard'
+}
+if ($Demo -or $Standard) { $env:TL_DESKTOP_BUILD_DIR='data/cache/desktop-standard-build' }
+
+function Initialize-DesktopProfile {
+    $state=Join-Path $root "data/desktop-$env:TL_LOCAL_DESKTOP_MODE"
+    New-Item -ItemType Directory -Force -Path $state | Out-Null
+    $secretPath=Join-Path $state 'jwt.secret'
+    if (!(Test-Path -LiteralPath $secretPath)) {
+        $secret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        [IO.File]::WriteAllText($secretPath,$secret)
+    }
+    $env:JWT_SECRET=[IO.File]::ReadAllText($secretPath).Trim()
+    if ($env:JWT_SECRET.Length -lt 32) { throw '本地版本的密钥文件无效。' }
+    $env:DATABASE_PATH=Join-Path $state 'tracinglight.db'
+    $env:ASSIGNMENT_ATTACHMENT_DIR=Join-Path $state 'assignment-attachments'
+    $env:TL_PUBLIC_UPLOAD_DIR=Join-Path $state 'uploads'
+    $env:STORAGE_DRIVER='local'
+    if (!(Test-Path -LiteralPath $env:DATABASE_PATH)) {
+        $options=@()
+        if ($Standard) { $options+= '--desktop-standard' }
+        & node.exe --import tsx src/storage/database/seed.ts --if-missing --env-only @options | Out-Host
+        if ($LASTEXITCODE) { throw '本地版本数据库初始化失败。' }
+    }
+}
 
 function Test-TracingLight {
     try {
@@ -28,13 +59,14 @@ function Close-LocalClient {
     # The user may have closed and reopened the client while the terminal stayed open.
     $app=Get-TracingLightClient
     if (!$app -or $app.HasExited) { return }
-    $config=Join-Path $env:LOCALAPPDATA 'TracingLight/DesktopRelease/service.txt'
+    $profile=if($Standard){'DesktopLocalStandard'}else{'DesktopRelease'}
+    $config=Join-Path $env:LOCALAPPDATA "TracingLight/$profile/service.txt"
     if ($installed -and (Test-Path -LiteralPath $config) -and
         [IO.File]::ReadAllText($config).Trim().TrimEnd('/') -ne 'http://127.0.0.1:5000') { return }
     if ($app.MainWindowHandle -eq [IntPtr]::Zero) {
         # CloseMainWindow cannot reach a tray window. Restore the same instance first.
         $restore=$null
-        $key=if ($installed) { 'Release' } else { '5000' }
+        $key=if ($Standard) { 'LocalStandard' } elseif ($installed) { 'Release' } else { '5000' }
         if (![Threading.EventWaitHandle]::TryOpenExisting("Local\TracingLight.Desktop.$key.Restore",[ref]$restore)) { return }
         try { [void]$restore.Set() } finally { $restore.Dispose() }
         for ($i=0; $i -lt 30 -and !$app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero; $i++) {
@@ -50,10 +82,12 @@ function Start-TeachingService {
         Where-Object { $_.Port -eq 5000 -and $_.Address.ToString() -in '127.0.0.1','0.0.0.0','::' }) {
         throw '5000 端口已占用，且未识别到溯光服务。'
     }
-    if (!(Test-Path -LiteralPath '.next/BUILD_ID')) { throw '请先完成项目生产构建。' }
+    $buildDir=if($Standard -or $Demo){$env:TL_DESKTOP_BUILD_DIR}else{'.next'}
+    if (!(Test-Path -LiteralPath "$buildDir/BUILD_ID")) { throw '请先完成当前版本的生产构建。' }
+    if ($Standard -or $Demo) { Initialize-DesktopProfile }
     $lanArgs=@()
     $settings=Join-Path $env:LOCALAPPDATA 'TracingLight/Lan/network.json'
-    if (Test-Path -LiteralPath $settings) {
+    if (!$Standard -and (Test-Path -LiteralPath $settings)) {
         . ./services/lan/identity.ps1
         $config=Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
         $identity=Get-TracingLightLanIdentity $config.bind -Mobile
@@ -88,7 +122,8 @@ function Stop-TeachingService($process) {
 $session=(Get-Process -Id $PID).SessionId
 $exe=Join-Path $env:LOCALAPPDATA 'Programs/TracingLight/溯光 TracingLight.exe'
 $installed=Test-Path -LiteralPath $exe
-if (!$installed) { $exe=Join-Path $PSScriptRoot 'bin/溯光 TracingLight.exe' }
+if ($Standard) { $exe=Join-Path $root 'data/cache/windows-sdk/local-standard-client/溯光 TracingLight.exe' }
+elseif (!$installed) { $exe=Join-Path $PSScriptRoot 'bin/溯光 TracingLight.exe' }
 $gate=[Threading.Mutex]::new($false,'Local\TracingLight.Desktop.Launch.5000')
 $showName='Local\TracingLight.Desktop.ShowTerminal.5000'
 $locked=$false
@@ -99,6 +134,11 @@ try {
     try { $locked=$gate.WaitOne(45000) } catch [Threading.AbandonedMutexException] { $locked=$true }
     if (!$locked) { throw '上一次启动尚未完成，请稍后重试。' }
     if (Test-TracingLight) {
+        $response=Invoke-WebRequest 'http://127.0.0.1:5000/' -NoProxy -TimeoutSec 3
+        $mode=$response.Headers['X-TracingLight-Desktop-Mode'] -join ''
+        if (($Standard -or $Demo) -and $mode -ne $env:TL_LOCAL_DESKTOP_MODE) {
+            throw '5000 正在运行另一版本。请先退出当前溯光客户端或关闭启动终端。'
+        }
         if ($Terminal -and [Threading.EventWaitHandle]::TryOpenExisting($showName,[ref]$show)) {
             [void]$show.Set()
         }

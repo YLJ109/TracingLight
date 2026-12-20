@@ -11,6 +11,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'node:crypto';
 import { parse } from 'dotenv';
+import { getDb } from './db';
+import { exam } from './shared/schema';
 
 function loadSettings() {
   const file = path.resolve('.env');
@@ -30,7 +32,7 @@ function loadSettings() {
 
 async function main() {
   const { values, tokens } = parseArgs({ tokens:true, options:{
-    output:{type:'string'}, seed:{type:'string'}, 'if-missing':{type:'boolean'}, 'env-only':{type:'boolean'}, fresh:{type:'boolean'}, scenarios:{type:'boolean'},
+    output:{type:'string'}, seed:{type:'string'}, 'if-missing':{type:'boolean'}, 'env-only':{type:'boolean'}, fresh:{type:'boolean'}, scenarios:{type:'boolean'}, 'desktop-standard':{type:'boolean'},
   }});
   if (tokens.length !== Object.keys(values).length || (values.fresh && values.output !== undefined) ||
       (values.output !== undefined && (!values.output.trim() || values.output.startsWith('-')))) {
@@ -55,6 +57,10 @@ async function main() {
       addScenarios(ctx);
     }
     const counts = verify(ctx,scenarios);
+    if (values['desktop-standard']) {
+      const { sql } = await import('drizzle-orm');
+      getDb().update(exam).set({proctor_config:sql`json_set(${exam.proctor_config}, '$.allow_camera_skip', json('false'))`}).run();
+    }
     console.log('北京时间 %s，%d 道题，%d 份作业，%d 场考试',ctx.date(0),bank.length,counts.tasks,counts.exams);
   }, values['if-missing']);
 }

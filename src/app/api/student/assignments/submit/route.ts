@@ -9,6 +9,8 @@ import { htmlToPlainText } from '@/lib/rich-text';
 import { enqueueGrading, gradingChanged } from '@/modules/jobs/grading-jobs';
 import { submissionSimilarity, assessSuspicious } from '@/services/plagiarism/checker';
 import { writeAudit } from '@/lib/audit';
+import { existsSync } from 'node:fs';
+import { assignmentAttachmentFile, assignmentAttachmentOwner, attachmentPathPrefix } from '@/lib/assignment-attachments';
 
 export async function POST(request: NextRequest) {
   try {
@@ -110,6 +112,19 @@ export async function POST(request: NextRequest) {
         const q = qMap.get(Number(a.question_id));
         if (!q) continue;
         const type = q.question_type;
+        const templateFiles=(q.options as {templateFiles?:{kind?:string}[]}|null)?.templateFiles;
+        if (type==='attachment'&&templateFiles?.some(file=>file.kind==='report-template')) {
+          let files:unknown;
+          try {files=JSON.parse(a.student_answer)?.files;} catch {files=null;}
+          const report=Array.isArray(files)&&files.some((file:{path?:unknown}|null)=>{
+            if (typeof file?.path!=='string'||!file.path.startsWith(attachmentPathPrefix)) return false;
+            const id=file.path.slice(attachmentPathPrefix.length);
+            if (!/\.(docx|pdf)$/.test(id)||assignmentAttachmentOwner(id)!==studentId) return false;
+            const filename=assignmentAttachmentFile(id);
+            return !!filename&&existsSync(filename);
+          });
+          if (!report) return NextResponse.json({error:'请先上传填写完成的 Word（.docx）或 PDF 实验报告'}, {status:400});
+        }
         // 主观题字数限制：富文本去标签统计纯文本长度
         if (!isObjectiveType(type)) {
           const len = htmlToPlainText(a.student_answer || '').length;

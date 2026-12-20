@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentReviewAnswer, stageGradeEdit } from '@/services/grade-review';
 import { getDb, saveDb } from '@/storage/database/db';
 import { gradingTask, errorBook, assignment } from '@/storage/database/shared/schema';
 import { requireAuth } from '@/lib/server-auth';
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const db = getDb();
 
     // 跨租户隔离：仅作业创建教师可回刷
-    const asgn = (db.select({ teacher_id: assignment.teacher_id })
+    const asgn = (db.select({ teacher_id: assignment.teacher_id, published: assignment.grades_published })
       .from(assignment).where(eq(assignment.id, assignmentId)).all())[0];
     if (!asgn) return NextResponse.json({ error: '作业不存在' }, { status: 404 });
     if (asgn.teacher_id !== user.userId) {
@@ -52,7 +53,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     db.transaction((tx) => {
       for (const task of tasks) {
         if (!OBJ_DETERMINISTIC.has(task.question_type)) continue;
-        if (!task.student_answer?.trim()) continue; // 未作答不回刷，保持 0 分语义
+        if (!task.student_answer?.trim() || !currentReviewAnswer(tx,task)) continue;
 
         const r = gradeObjectiveQuestion(
           task.question_type,
@@ -68,6 +69,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
         const isCorrect = r.is_correct;
         const kpId = task.knowledge_point_id;
+
+        if (asgn.published) {
+          stageGradeEdit(tx,task,user.userId,{teacher_override_score:ruleScore,teacher_override_comment:r.comment},true);
+          updated++;
+          if (isCorrect) correctedToFull++; else correctedToZero++;
+          continue;
+        }
 
         tx.update(gradingTask)
           .set({
@@ -125,7 +133,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
     });
 
-    try { saveDb(); } catch { /* 定时持久化兜底 */ }
+    saveDb();
     maybeAutoPublishGrades(assignmentId);
 
         // 掌握度回写（事务外异步执行，避免阻塞同步事务）
@@ -141,7 +149,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       } catch (me) { console.error('mastery sync failed:', me); }
     }
 
-return NextResponse.json({ success: true, updated, correctedToFull, correctedToZero });
+return NextResponse.json({ success: true, updated, correctedToFull, correctedToZero, pending_publication:!!asgn.published&&updated>0 });
   } catch (e) {
     console.error('Regrade objective error:', e);
     return NextResponse.json({ error: '重算失败' }, { status: 500 });

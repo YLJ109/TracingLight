@@ -1,6 +1,7 @@
 import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { FileText, Loader2, Upload, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { ChoiceField } from '@/components/ui/workspace';
@@ -8,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { choices,difficulties,questionTypes,editorDraft,editorPayload,EXPERIMENT_TEMPLATE_FIELDS,isSubjective,
-  type Catalog,type Question } from './questions';
+  type Catalog,type Question,type TemplateFileMeta } from './questions';
 
 interface Props extends Catalog {
   question:Question|null;
@@ -21,8 +22,35 @@ export function QuestionEditor({question,course,point,courses,knowledgePoints,on
   const uiText=useUiText();
   const [draft,setDraft]=useState(()=>editorDraft(question,course,point));
   const [saving,setSaving]=useState(false);
+  const [uploading,setUploading]=useState(false);
   const [error,setError]=useState('');
   const [container,setContainer]=useState<HTMLDivElement|null>(null);
+
+  async function uploadTemplates(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!picked.length) return;
+    if (draft.templateFiles.length + picked.length > 10) return setError('最多上传 10 个模板/参考文件');
+    setUploading(true);
+    setError('');
+    try {
+      const added: TemplateFileMeta[] = [];
+      for (const file of picked) {
+        const fd = new FormData();
+        fd.append('files', file);
+        const res = await apiFetch('/api/teacher/materials/upload', { method: 'POST', body: fd });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || '上传失败');
+        added.push({ name: json.data.name, path: json.data.path, size: json.data.size, mime: json.data.mime });
+      }
+      change({ templateFiles: [...draft.templateFiles, ...added] });
+      toast.success(localMessage('模板文件已上传'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '模板上传失败');
+    } finally {
+      setUploading(false);
+    }
+  }
   const points=knowledgePoints.filter(k=>String(k.course_id)===draft.course_id);
   const type=draft.question_type;
   const multi=type==='multi_choice';
@@ -96,11 +124,34 @@ export function QuestionEditor({question,course,point,courses,knowledgePoints,on
         </div>}
         {type==='attachment'&&<section className="space-y-3 rounded-lg bg-muted/50 p-3">
           <h3 className="font-medium"><UiLabel>实验报告模板（选填）</UiLabel></h3>
+          <p className="text-xs text-muted-foreground"><UiLabel>填写报告各栏提示，学生作答时可对照填写。</UiLabel></p>
           {EXPERIMENT_TEMPLATE_FIELDS.map(({key,label,placeholder,multiline})=>{
             const Field=multiline?Textarea:Input;
             return <label key={key}><span><UiLabel>{label}</UiLabel></span><Field placeholder={uiText(placeholder)} value={draft.template[key]??''}
               onChange={e=>change({template:{...draft.template,[key]:e.target.value}})}/></label>;
           })}
+          <div className="space-y-2 border-t pt-3">
+            <p className="text-xs font-medium"><UiLabel>模板 / 参考文件（选填，学生可预览下载）</UiLabel></p>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-indigo-300 bg-indigo-50/40 px-3 py-2 text-sm text-slate-600 hover:text-indigo-700">
+              {uploading ? <Loader2 className="size-4 animate-spin"/> : <Upload className="size-4"/>}
+              <span><UiLabel>{uploading ? '上传中…' : '上传 PDF / Word / PPT 等（单个≤20MB，最多10个）'}</UiLabel></span>
+              <input type="file" multiple className="hidden"
+                accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.png,.jpg,.jpeg,.txt,.md,.zip"
+                onChange={uploadTemplates} disabled={uploading || saving}/>
+            </label>
+            {draft.templateFiles.length > 0 && <ul className="space-y-1">
+              {draft.templateFiles.map((f, i) => (
+                <li key={i} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm">
+                  <FileText className="size-4 shrink-0 text-indigo-500"/>
+                  <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
+                  <button type="button" onClick={() => change({ templateFiles: draft.templateFiles.filter((_, j) => j !== i) })}
+                    className="text-slate-400 hover:text-red-500 shrink-0" title={uiText('移除')} aria-label={uiText('移除')}>
+                    <X className="size-4"/>
+                  </button>
+                </li>
+              ))}
+            </ul>}
+          </div>
         </section>}
         <label><span><UiLabel>{type==='attachment'?'评分要点（选填）':'答案'}</UiLabel></span>
           {isSubjective(type)||type==='attachment'?
