@@ -49,17 +49,30 @@ jobs:
       - run: pnpm build
       - run: pnpm seed --if-missing
       - run: node tests/production-start-smoke.mjs
-      - if: runner.os == 'Linux'
+      - id: chrome
+        if: runner.os == 'Linux'
         run: pnpm exec playwright install --with-deps chrome
-      - if: runner.os == 'Linux'
-        run: |
-          node tests/navigation-rail-smoke.cjs
-          node tests/staff-smoke.cjs
-          node tests/exam-recovery-smoke.cjs
-          node tests/exam-smoke.cjs
-          node tests/recovery-smoke.cjs
-          node tests/lab-release-browser.cjs
-          node tests/course-smoke.cjs
+      - name: Navigation browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/navigation-rail-smoke.cjs
+      - name: Staff browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/staff-smoke.cjs
+      - name: Exam recovery browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/exam-recovery-smoke.cjs
+      - name: Exam deadline and submission browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/exam-smoke.cjs
+      - name: Data recovery browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/recovery-smoke.cjs
+      - name: Lab report browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/lab-release-browser.cjs
+      - name: Course browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/course-smoke.cjs
   docker:
     runs-on: ubuntu-latest
     env:

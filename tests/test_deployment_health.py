@@ -49,7 +49,7 @@ class DeploymentHealthTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.db = Path(folder.name) / "synthetic.db"
+        self.db = Path(folder.name).resolve() / "synthetic.db"
         self.sql("""
             CREATE TABLE exam_grading(status TEXT, teacher_override_score REAL, created_at TEXT);
             INSERT INTO exam_grading VALUES ('pending',NULL,'2001-01-01'),('queued',0,'2001-01-01');

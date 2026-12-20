@@ -267,11 +267,15 @@ async function suite({browser,baseURL,loginRole,views,checkLayout}){
   assert.equal(check.summary.graded,1);
   assert.equal(check.summary.avg_percent,0);
   assert.equal((await api(student,urls[3]+'/'+early+'/start',{})).status(),403);
-  const late=await create({time_mode:'window',end_at:new Date(Date.now()+3500).toISOString()});
+  // Wait for the paper to render before exercising its real server deadline.
+  const late=await create({time_mode:'window',end_at:new Date(Date.now()+20000).toISOString()});
   assert.equal((await api(student,urls[3]+'/'+late+'/start',{})).status(),200);
+  const paper=student.waitForResponse(r=>new URL(r.url()).pathname==='/api'+urls[3]+'/'+late+'/take');
   await student.goto(urls[3]+'/'+late+'/take');
+  assert.equal((await paper).status(),200);
+  await student.locator('[data-exam]').waitFor();
   await student.getByText('提交成功',{exact:true})
-    .or(student.getByText('已交卷，等待成绩公布',{exact:true})).first().waitFor();
+    .or(student.getByText('已交卷，等待成绩公布',{exact:true})).first().waitFor({timeout:30000});
   assert.equal((await api(student,urls[3]+'/'+late+'/answer',{answers:[]})).status(),403);
   console.log('Stale versions, draft edits, early close and server deadline OK');
   assert.deepEqual(errors,[]);

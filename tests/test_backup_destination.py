@@ -15,7 +15,7 @@ class BackupDestinationTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="tl-backup-test-")
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.database = self.root / "source.db"
         with closing(sqlite3.connect(self.database)) as db:
             db.executescript("CREATE TABLE sample(value TEXT); INSERT INTO sample VALUES('synthetic');")

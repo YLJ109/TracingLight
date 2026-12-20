@@ -14,7 +14,7 @@ class UploadSnapshotTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="tl-upload-test-")
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.uploads = self.root / "public/uploads"
         self.private = self.root / "custom-private"
         self.snapshot = self.root / "snapshot"
