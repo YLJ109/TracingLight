@@ -1,13 +1,17 @@
 # Build with PowerShell 7 and the .NET Framework tools included with Windows.
 [CmdletBinding()]
-param([switch]$Shortcut,[switch]$Smoke,[switch]$Release,[switch]$Cloud)
+param([switch]$Shortcut,[switch]$Smoke,[switch]$Release,[switch]$Cloud,[switch]$LocalStandard)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $bin = Join-Path $PSScriptRoot 'bin'
 $cache = Join-Path $root 'data/cache/windows-sdk'
-if ($Release -or $Cloud) {
-    if ($Smoke -or $Shortcut -or ($Release -and $Cloud)) { throw '请单独使用 -Release 或 -Cloud。' }
-    $bin = if ($Cloud) { Join-Path $cache 'cloud-client' } else { Join-Path $PSScriptRoot 'release/bin' }
+if ($Release -or $Cloud -or $LocalStandard) {
+    if ($Smoke -or $Shortcut -or @($Release,$Cloud,$LocalStandard).Where({$_}).Count -ne 1) {
+        throw '请单独使用 -Release、-Cloud 或 -LocalStandard。'
+    }
+    $bin = if ($Cloud) { Join-Path $cache 'cloud-client' }
+        elseif ($LocalStandard) { Join-Path $cache 'local-standard-client' }
+        else { Join-Path $PSScriptRoot 'release/bin' }
 }
 if ($Smoke) {
     if ($Shortcut) { throw '测试包不创建桌面快捷方式。' }
@@ -90,6 +94,7 @@ try {
 $sources = @('/reference:System.Web.Extensions.dll',"$PSScriptRoot\Window.cs","$PSScriptRoot\Program.cs","$PSScriptRoot\Tray.cs","$PSScriptRoot\Exam.cs")
 if ($Release) { $sources += @('/define:RELEASE',"$PSScriptRoot\Connection.cs") }
 if ($Cloud) { $sources += @('/define:RELEASE,CLOUD',"$PSScriptRoot\Connection.cs") }
+if ($LocalStandard) { $sources += @('/define:RELEASE,LOCAL_STANDARD',"$PSScriptRoot\Connection.cs") }
 if ($Smoke) { $sources += @('/main:TracingLight.Smoke',"$root\tests\windows-shell-smoke.cs","$root\tests\windows-exam-smoke.cs") }
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 "/out:$exe" "/win32icon:$ico" "/win32manifest:$PSScriptRoot\app.manifest" "/resource:$PSScriptRoot\window.js,window.js" /reference:System.Net.Http.dll "/reference:$bin\Microsoft.Web.WebView2.Core.dll" "/reference:$bin\Microsoft.Web.WebView2.WinForms.dll" @sources
 if ($LASTEXITCODE) { throw '编译桌面端失败。' }

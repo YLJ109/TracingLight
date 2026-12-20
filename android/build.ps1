@@ -79,7 +79,7 @@ try {
     if ($SigningKey) {
         $content=[IO.File]::ReadAllText($manifest).Replace('package="cn.tracinglight.app"','package="cn.tracinglight.mobile"')
         $content=$content.Replace('android:name=".MainActivity"','android:name="cn.tracinglight.app.MainActivity"')
-        $content=$content -replace 'android:versionCode="\d+"','android:versionCode="10003"' -replace 'android:versionName="[^"]+"','android:versionName="1.0.3"'
+        $content=$content -replace 'android:versionCode="\d+"','android:versionCode="10004"' -replace 'android:versionName="[^"]+"','android:versionName="1.0.4"'
         $content=$content.Replace('<application ','<application android:debuggable="false" android:usesCleartextTraffic="false" ')
         $content=$content.Replace('</activity>','<meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/></activity>')
         $manifest=Join-Path $BuildTemp 'AndroidManifest.xml'

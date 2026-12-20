@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
@@ -62,7 +62,7 @@ test('authorized exam captures are scoped, rate limited and expire in a day',asy
     assert.equal((await upload()).status,403);
     assert.equal((await get(1,at)).status,200);
     const scope=captureScope(1,1,{userId:1,role:'teacher'})!;
-    assert.ok(scope.dir.startsWith(dir));
+    assert.equal(dirname(realpathSync(scope.dir)), join(realpathSync(dir), 'data', 'cache', 'exam-captures'));
     t.mock.method(Date,'now',()=>at+86400001);
     assert.equal((await get(1,at)).status,404);
     await cleanupExamCaptures();
@@ -71,6 +71,6 @@ test('authorized exam captures are scoped, rate limited and expire in a day',asy
   } finally {
     closeDb();
     process.chdir(cwd);
-    rmSync(dir,{recursive:true,force:true});
+    rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});
   }
 });

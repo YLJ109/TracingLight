@@ -5,6 +5,8 @@ import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { assignment, question, answer, gradingTask, course } from '@/storage/database/shared/schema';
 import { eq, and, inArray } from 'drizzle-orm';
+import { isArchivedCoursework } from '@/lib/assignment-kind';
+import { readArchivedCoursework } from '@/services/archived-coursework';
 
 // GET /api/student/assignments/[id] - 获取学生作业详情（含题目和作答）
 export async function GET(
@@ -77,24 +79,37 @@ export async function GET(
     const result = studentResult(questionIds, studentAnswers, gradingTasks);
     const gradingMap = result.latest;
     const gradesPublished = !!assignmentData.grades_published && result.complete && !studentAnswers.some(a=>a.release_pending);
+    function publishedGrade(questionId:number) {
+      const grade=gradesPublished ? gradingMap.get(questionId) : undefined;
+      if (!grade) return null;
+      const revised=grade.teacher_override_score!=null && grade.teacher_override_score!==grade.total_score;
+      return {
+        total_score:grade.teacher_override_score??grade.total_score,
+        ai_score:grade.total_score,
+        full_score:grade.full_score,
+        dimension_scores:revised?null:grade.dimension_scores,
+        annotations:revised?[]:grade.annotations,
+        teacher_comment:grade.teacher_override_comment,
+        status:grade.status,
+      };
+    }
 
+    const archived = questions.length===1 && isArchivedCoursework(questions[0]);
     const questionsWithAnswers = questions.map((q) => ({
       // 合并发布门控：成绩未发布时向学生隐藏参考答案(answer)与解析(analysis)，避免泄露
       ...(gradesPublished ? q : { ...q, answer: null, analysis: null }),
-      student_answer: answerMap.get(q.id)?.student_answer || null,
+      student_answer: archived && !gradesPublished ? null : answerMap.get(q.id)?.student_answer || null,
       is_submitted: answerMap.get(q.id)?.is_submitted || false,
       submitted_at: answerMap.get(q.id)?.submitted_at || null,
-      grading: gradesPublished && gradingMap.get(q.id) ? {
-        total_score: gradingMap.get(q.id)!.teacher_override_score ?? gradingMap.get(q.id)!.total_score,
-        ai_score: gradingMap.get(q.id)!.total_score,
-        full_score: gradingMap.get(q.id)!.full_score,
-        dimension_scores: gradingMap.get(q.id)!.dimension_scores,
-        annotations: gradingMap.get(q.id)!.annotations,
-        status: gradingMap.get(q.id)!.status,
-      } : null,
+      grading: publishedGrade(q.id),
     }));
 
     const returnComment = studentAnswers.find((a) => a.returned)?.return_comment || null;
+    const original = archived ? answerMap.get(questions[0].id)?.student_answer ?? null : null;
+    const archive = archived && result.submitted ? {
+      original: gradesPublished ? original : null,
+      questions: gradesPublished ? await readArchivedCoursework(original,sid) : [],
+    } : null;
 
     return NextResponse.json({
       success: true,
@@ -103,6 +118,7 @@ export async function GET(
         student_id: sid,
         course: courseData ? { name: courseData.name } : null,
         questions: questionsWithAnswers,
+        archive,
         my_score: gradesPublished ? result.score : null,
         grades_published: gradesPublished,
         is_submitted: result.submitted,
@@ -110,16 +126,10 @@ export async function GET(
         return_comment: returnComment,
         answers: studentAnswers.map((a) => ({
           question_id: a.question_id,
-          student_answer: a.student_answer,
+          student_answer: archived && !gradesPublished ? null : a.student_answer,
           is_submitted: a.is_submitted,
           returned: a.returned,
-          grading: gradesPublished && gradingMap.get(a.question_id) ? {
-            total_score: gradingMap.get(a.question_id)!.teacher_override_score ?? gradingMap.get(a.question_id)!.total_score,
-            full_score: gradingMap.get(a.question_id)!.full_score,
-            dimension_scores: gradingMap.get(a.question_id)!.dimension_scores,
-            annotations: gradingMap.get(a.question_id)!.annotations,
-            status: gradingMap.get(a.question_id)!.status,
-          } : null,
+          grading: publishedGrade(a.question_id),
         })),
       },
     });

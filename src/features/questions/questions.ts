@@ -51,16 +51,20 @@ function defaultExperimentTemplate(): Record<string, string> {
 }
 
 // 从题目 options 中解析实验报告模板（options 结构为 { template: { ... } }，兼容已存在字符串 JSON）
-function extractTemplateFromQuestion(q: Question): Record<string, string> {
-  let opts: unknown = q.options;
+function parseQuestionOptions(q: Question | null): { template: Record<string, string>; templateFiles: TemplateFileMeta[] } {
+  let opts: unknown = q?.options;
   if (typeof opts === 'string') { try { opts = JSON.parse(opts); } catch { opts = undefined; } }
-  const t = (opts as { template?: Record<string, string> } | undefined)?.template;
-  return { ...defaultExperimentTemplate(), ...(t || {}) };
+  const o = (opts && typeof opts === 'object' ? opts : {}) as { template?: Record<string, string>; templateFiles?: TemplateFileMeta[] };
+  const files = Array.isArray(o.templateFiles) ? o.templateFiles.filter((f) => f && typeof f.path === 'string' && typeof f.name === 'string') : [];
+  return { template: { ...defaultExperimentTemplate(), ...(o.template || {}) }, templateFiles: files };
 }
+
+export interface TemplateFileMeta { name: string; path: string; size: number; mime?: string }
 
 
 export function editorDraft(question:Question|null,course:string,point:string) {
   const options=questionOptions(question?.options);
+  const parsed=parseQuestionOptions(question);
   return {
     course_id:question?String(question.course_id):course,
     knowledge_point_id:question?String(question.knowledge_point_id):point,
@@ -73,12 +77,13 @@ export function editorDraft(question:Question|null,course:string,point:string) {
     default_score:String(question?.default_score??10),
     min_chars:String(question?.min_chars??''),max_chars:String(question?.max_chars??''),
     min_select:String(question?.min_select??''),max_select:String(question?.max_select??''),
-    template:question?extractTemplateFromQuestion(question):defaultExperimentTemplate(),
+    template:parsed.template,
+    templateFiles:parsed.templateFiles,
   };
 }
 
 export function editorPayload(draft:ReturnType<typeof editorDraft>) {
-  const {question_type:type,template,options,...fields}=draft;
+  const {question_type:type,template,templateFiles,options,...fields}=draft;
   const multi=type==='multi_choice';
   const choice=multi||type==='single_choice';
   const limit=(v:string)=>v===''?null:Number(v);
@@ -88,7 +93,7 @@ export function editorPayload(draft:ReturnType<typeof editorDraft>) {
     question_type:type,content:fields.content.trim(),analysis:fields.analysis.trim(),
     answer:choice?fields.answer.toUpperCase().replace(/[\s,，、]/g,''):fields.answer.trim(),
     default_score:Number(fields.default_score),
-    options:type==='attachment'?{template}:choice?Object.fromEntries(entries):null,
+    options:type==='attachment'?{template,...(templateFiles.length?{templateFiles}:{})}:choice?Object.fromEntries(entries):null,
     min_chars:isSubjective(type)?limit(fields.min_chars):null,max_chars:isSubjective(type)?limit(fields.max_chars):null,
     min_select:multi?limit(fields.min_select):null,max_select:multi?limit(fields.max_select):null,
   };

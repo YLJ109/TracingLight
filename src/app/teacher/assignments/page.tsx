@@ -9,7 +9,7 @@ import type { StudentStat } from '@/lib/assignment-stats';
 import { useGradingRecovery } from '@/lib/use-grading-recovery';
 
 import { useState,useEffect,useCallback,useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AsyncState } from '@/components/ui/async-state';
 import { PhaseBadge, type AssignmentTiming, displayPhase, phaseLabels } from '@/features/assignments/phase';
@@ -25,6 +25,7 @@ interface AssignmentItem extends AssignmentTiming {
   course_id: number;
   question_ids: number[];
   question_count: number;
+  is_lab_report?: boolean;
   total_score: number;
   full_score?: number;
   start_time: string;
@@ -57,6 +58,7 @@ export default function TeacherAssignments() {
 function CourseView({initialCourse}:{initialCourse:string}) {
   const uiText=useUiText();
   const router = useRouter();
+  const reports=useSearchParams().get('lab')==='1';
   const [query,setQuery]=useState('');
   const [mounted, setMounted] = useState(false);
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
@@ -103,11 +105,20 @@ function CourseView({initialCourse}:{initialCourse:string}) {
   const remaining = useGradingRecovery(fetchAssignments);
   if (!mounted) return null;
 
-  const visible=assignments.filter(work=>(!filterStatus || displayPhase(work)===filterStatus) && (work.title+' '+(work.course?.name??'')).toLowerCase().includes(query.trim().toLowerCase()));
+  const visible=assignments.filter(work=>(!!work.is_lab_report===reports) && (!filterStatus || displayPhase(work)===filterStatus) && (work.title+' '+(work.course?.name??'')).toLowerCase().includes(query.trim().toLowerCase()));
   const byAction=groups.map(label=>({label,items:visible.filter(work=>nextAction(work)===label)})).filter(group=>group.items.length);
 
   return (
     <div className="space-y-4">
+      <nav aria-label={uiText('作业类型')} className="flex gap-4 border-b">
+        {[false,true].map(lab=>{
+          const params=new URLSearchParams();
+          if(filterCourseId)params.set('course_id',filterCourseId);
+          if(lab)params.set('lab','1');
+          return <Link key={String(lab)} aria-current={lab===reports?'page':undefined} className="border-b-2 border-transparent py-2.5 text-sm text-muted-foreground aria-[current=page]:border-primary aria-[current=page]:font-semibold aria-[current=page]:text-primary"
+            href={'/teacher/assignments'+(params.size?'?'+params:'')}><UiLabel>{lab?'实验报告':'普通作业'}</UiLabel></Link>;
+        })}
+      </nav>
 
       {remaining>0&&<p className="flex items-center gap-2 text-sm text-primary" role="status">
         <Loader2 className="size-4 animate-spin"/><UiLabel>正在批改，剩余</UiLabel> {remaining} <UiLabel>项任务</UiLabel>
@@ -124,7 +135,7 @@ function CourseView({initialCourse}:{initialCourse:string}) {
             <TabsTrigger value="student"><UiLabel>学生视图</UiLabel></TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button className="max-md:gap-1" onClick={() => router.push('/teacher/assignments/new'+(filterCourseId?'?course_id='+filterCourseId:''))}><Plus /><UiLabel>新建作业</UiLabel></Button>
+        <Button className="max-md:gap-1" onClick={() => router.push('/teacher/assignments/'+(reports?'lab-report':'new')+(filterCourseId?'?course_id='+filterCourseId:''))}><Plus /><UiLabel>{reports?'发布实验报告':'新建作业'}</UiLabel></Button>
       </AssignmentFilters>
 
       {/* Loading */}

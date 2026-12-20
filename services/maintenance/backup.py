@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 if __package__:
-    from .upload_snapshot import check_name, is_directory
+    from .upload_snapshot import backup as backup_files, check_name, is_directory
 else:
-    from upload_snapshot import check_name, is_directory
+    from upload_snapshot import backup as backup_files, check_name, is_directory
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,7 +48,9 @@ def inspect_database(connection):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=os.environ.get("DATABASE_PATH") or "data/tracinglight.db")
-    source = (ROOT / parser.parse_args().source).resolve()
+    parser.add_argument("--with-files", action="store_true")
+    args = parser.parse_args()
+    source = (ROOT / args.source).resolve()
     if not source.is_file():
         raise SystemExit("Existing database not found; nothing was created.")
     try:
@@ -63,7 +65,25 @@ def main():
     with sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True) as restored:
         report = inspect_database(restored)
     report["backup_sha256"] = hashlib.sha256(backup.read_bytes()).hexdigest()
-    (target / "manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if report["integrity"] != ["ok"] or report["foreign_key_violations"]:
+        raise SystemExit("Database needs review; source remains untouched.")
+    if args.with_files:
+        uploads=ROOT / (os.environ.get("TL_PUBLIC_UPLOAD_DIR") or "public/uploads")
+        attachments=ROOT / (os.environ.get("ASSIGNMENT_ATTACHMENT_DIR") or "data/assignment-attachments")
+        # A new service may have no uploads yet. Keep those roots empty in the snapshot.
+        empty=target / "empty"
+        empty.mkdir()
+        for label in ("uploads", "attachments"):
+            (empty / label).mkdir()
+        try:
+            digest, _=backup_files(uploads if os.path.lexists(uploads) else empty / "uploads",
+                                   attachments if os.path.lexists(attachments) else empty / "attachments",
+                                   target / "files")
+            report["files_sha256"]=digest
+        finally:
+            (empty / "uploads").rmdir()
+            (empty / "attachments").rmdir()
+            empty.rmdir()
     pages = sorted(ROOT.joinpath("src/app").rglob("page.tsx"))
     apis = sorted(ROOT.joinpath("src/app/api").rglob("route.ts"))
     lines = ["# 备份与路由清单", "", "自动生成页面/API清单；存在不等于功能验收通过。", "",
@@ -78,10 +98,9 @@ def main():
               f"外键违规：{report['foreign_key_violations']}；表数：{len(report['rows'])}。",
               "备份及逐表行数保存在被 Git 忽略的 data/backups/snapshot-*；不将用户记录写入文档。", ""]
     (target / "routes.md").write_text("\n".join(lines), encoding="utf-8")
+    (target / "manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"backup": str(backup), "tables": len(report["rows"]),
                       "integrity": report["integrity"], "foreign_key_violations": report["foreign_key_violations"]}))
-    if report["integrity"] != ["ok"] or report["foreign_key_violations"]:
-        raise SystemExit("Database needs review; source remains untouched.")
 
 
 if __name__ == "__main__":

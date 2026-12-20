@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAIClient, invokeStructured, aiErrorResponse } from '@/lib/ai/client';
 import { generationInput, validateGeneratedQuestions } from '@/lib/ai/contracts';
+import { verifyNumericChoices } from '@/lib/ai/verify-choices';
 import { QUESTION_GEN_SYSTEM_PROMPT, buildQuestionGenPrompt } from '@/lib/ai/prompts/question-gen';
 import { requireAuthWithStatus } from '@/lib/server-auth';
 import { getDb, saveDb } from '@/storage/database/db';
@@ -31,6 +32,7 @@ export async function POST(request:NextRequest) {
     });
     const client=await createAIClient(undefined,{feature:'generation',actor:user,courseId});
     const generated=await invokeStructured(client,QUESTION_GEN_SYSTEM_PROMPT,prompt,0.7,value=>validateGeneratedQuestions(value,input),{signal:request.signal,max_tokens:Math.min(16000,Math.max(4096,input.count*900))});
+    await verifyNumericChoices(client,generated,request.signal);
     const rows=generated.map(q=>({...q,course_id:courseId,knowledge_point_id:kp.id,source:'ai' as const}));
     // Any failed insert rolls back the whole batch. Failure must never become persisted:true.
     const inserted=input.persist?db.transaction(tx=>tx.insert(question).values(rows).returning().all()):[];

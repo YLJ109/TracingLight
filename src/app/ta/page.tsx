@@ -29,11 +29,11 @@ export default function AssistantPage() {
   const items=data.items.filter(t=>t.title.toLowerCase().includes(query.trim().toLowerCase()));
   const current=Math.min(page,Math.ceil(items.length/12)||1);
   return <PageFrame>
-    <Toolbar>
-      <ChoiceField className="max-sm:w-full" label={uiText("协助课程")} value={String(data.selected??'')}
+    <Toolbar className="max-md:[&_button]:min-h-11 max-md:[&_input]:h-11">
+      <ChoiceField className="w-full min-w-0 md:w-72" label={uiText("协助课程")} value={String(data.selected??'')}
         options={data.courses.map(c=>({label:[c.name,c.semester].filter(Boolean).join(' · '),value:String(c.id)}))}
         onChange={value=>{setCourse(value);setPage(1);setQuery('');}}/>
-      <SearchField placeholder={uiText("搜索作业")} value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/>
+      <SearchField className="flex-1 md:max-w-72" placeholder={uiText("搜索作业")} value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/>
       <Button variant="outline" onClick={refresh}><UiLabel>刷新</UiLabel></Button>
     </Toolbar>
     <section className="divide-y rounded-xl border bg-card">

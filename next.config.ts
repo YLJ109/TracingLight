@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  ...(process.env.TL_DESKTOP_BUILD_DIR ? {distDir:process.env.TL_DESKTOP_BUILD_DIR} : {}),
   // 项目头像走同源 /uploads（<img>），B 站视频走 iframe，均不经过 next/image。
   // 为避免把 Next 图片层当成开放代理被滥用，白名单收紧到 B 站图片/视频 CDN 域名；
   // 如需新增外部图片源，请在此显式登记，不要退回 hostname:'*'。

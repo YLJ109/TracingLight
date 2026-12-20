@@ -18,6 +18,7 @@ export interface StudentTask {
   course:string;
   title:string;
   detail:string;
+  badge?:string;
   state:string;
   tone:string;
   schedule:string;
@@ -47,7 +48,10 @@ function TaskRow({item,label,kind}:{item:StudentTask;label:string;kind:Directory
     <div className="flex min-w-0 items-center gap-2 sm:gap-3">
       <FeatureIcon name={icon} className="size-10 shrink-0 sm:size-11"/>
       <div className="min-w-0">
-        <h3 className="text-[15px] font-semibold leading-5 sm:text-base">{item.title}</h3>
+        <h3 className="flex flex-wrap items-center gap-1.5 text-[15px] font-semibold leading-5 sm:text-base">
+          {item.title}
+          {item.badge && <span className="inline-flex shrink-0 items-center rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-medium text-violet-700"><UiLabel>{item.badge}</UiLabel></span>}
+        </h3>
         <p className="mt-1 text-xs leading-4 text-muted-foreground sm:text-[13px]">{item.course}{item.detail && <> · <UiLabel>{item.detail}</UiLabel></>}</p>
       </div>
     </div>
@@ -140,7 +144,7 @@ function TaskList({kind,placeholder,tasks,statuses,pageSize,error,loading,refres
           </h2>
           <span className={taskCount}>{rows.length}</span>
         </div>
-        <ul ref={anchor} className="grid scroll-mt-20 gap-2.5" aria-label={uiText(kind+'列表')}>
+        <ul ref={anchor} className="grid scroll-mt-20 gap-2.5 md:gap-2" aria-label={uiText(kind+'列表')}>
           {rows.slice((current-1)*pageSize,current*pageSize).map(item=>
             <TaskRow key={item.id} kind={kind} item={item} label={statuses[item.state]}/>)}
         </ul>

@@ -22,12 +22,57 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: pnpm install --frozen-lockfile
       - run: pnpm validate
-      - run: node --import tsx --test tests/ai-core.test.ts tests/student-workflows.test.ts tests/lan-gateway.test.cjs
+      - if: runner.os == 'Linux'
+        run: pnpm audit --prod --audit-level high
+      - name: Install Python runtimes for verification
+        run: python -m pip install -r services/embedding/requirements.txt python-docx==1.2.0
+      - name: Cache the MiniLM test model
+        uses: actions/cache@v4
+        with:
+          path: data/cache/ci-minilm
+          key: ci-minilm-${{ runner.arch }}-${{ hashFiles('services/embedding/prepare-model.py') }}
+      - name: Prepare the real MiniLM model
+        run: python services/embedding/prepare-model.py data/cache/ci-minilm
+      - run: pnpm test:node
+      - run: pnpm test:python
+      - if: runner.os == 'Linux'
+        uses: astral-sh/setup-uv@v6
+      - if: runner.os == 'Linux'
+        env:
+          REDIS_URL: memory://
+        run: uv run --project services/ai --locked python -B -m unittest discover -s services/ai/tests
       - run: pnpm build
       - run: pnpm seed --if-missing
       - run: node tests/production-start-smoke.mjs
+      - id: chrome
+        if: runner.os == 'Linux'
+        run: pnpm exec playwright install --with-deps chrome
+      - name: Navigation browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/navigation-rail-smoke.cjs
+      - name: Staff browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/staff-smoke.cjs
+      - name: Exam recovery browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/exam-recovery-smoke.cjs
+      - name: Exam deadline and submission browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/exam-smoke.cjs
+      - name: Data recovery browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/recovery-smoke.cjs
+      - name: Lab report browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/lab-release-browser.cjs
+      - name: Course browser verification
+        if: "!cancelled() && steps.chrome.outcome == 'success'"
+        run: node tests/course-smoke.cjs
   docker:
     runs-on: ubuntu-latest
     env:
@@ -37,6 +82,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose up --build --wait
       - run: curl --fail --silent http://127.0.0.1:5000/ --output /dev/null
+      - run: docker compose exec -T -e TL_CONTAINER_SNAPSHOT_TEST=1 app node --import tsx tests/docker-snapshot-smoke.mjs
       - if: failure()
         run: docker compose logs
       - if: always()

@@ -18,7 +18,7 @@ class AttachmentMigrationTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="tl-attachment-migration-")
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         uploads = self.root / "uploads"
         private = self.root / "private"
         private.mkdir()

@@ -8,6 +8,7 @@ import { ChevronRight } from 'lucide-react';
 import { PageFrame, SearchField, ChoiceField, Pager } from '@/components/ui/workspace';
 import { Button } from '@/components/ui/button';
 import { CourseCover } from './course-cover';
+import { CourseTimetable } from './course-timetable';
 import type { StudentCourse } from './types';
 
 const size=20;
@@ -50,6 +51,7 @@ export function CourseCatalog({courses}:{courses:StudentCourse[]}) {
         })}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+        <CourseTimetable courses={courses}/>
         {terms.length>1||semester ? <ChoiceField label={uiText("按学期筛选")} className="max-sm:w-full" value={semester||'all'} onChange={v=>update('semester',v==='all'?'':v)}
           options={[{value:'all',label:'全部学期'},...terms.map(t=>({label:t,value:t}))]}/> :
           terms[0]!=='未设置学期' && <span className="mr-2 text-sm text-muted-foreground max-sm:hidden">{terms[0]} <UiLabel>学期</UiLabel></span>}

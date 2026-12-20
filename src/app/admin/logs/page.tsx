@@ -54,6 +54,7 @@ const ACTION_LABEL: Record<string, string> = {
   change_role: '修改角色',
   // 配置/备份/修复
   update_config: '更新配置',
+  initialize_demo: '初始化教学数据',
   backup: '数据备份',
   restore: '数据恢复',
   repair_grading_task: '修复批改任务',
@@ -171,7 +172,9 @@ export default function AdminLogs() {
                         {log.target_type ? targets[log.target_type]??log.target_type : '—'}{log.target_id != null ? ' #'+log.target_id : ''}
                       </TableCell>
                       <TableCell className="whitespace-normal break-all max-md:col-span-2 md:min-w-48">
-                        {log.action==='course_transition' && log.detail ? transitions[log.detail]??log.detail : log.detail||'—'}
+                        {log.action==='initialize_demo' && log.detail==='创建教学演示数据' ? '初始化教学数据' :
+                          log.action==='course_transition' && log.detail ? transitions[log.detail]??log.detail :
+                          log.action==='assignment_create' && log.detail ? log.detail.replaceAll('【模拟作业】','') : log.detail||'—'}
                       </TableCell>
                     </TableRow>
                   ))}

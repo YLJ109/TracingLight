@@ -308,7 +308,7 @@
 
 /* ─── 统一页面背景（消除 29 处硬编码底色漂移） ─── */
 .app-shell .page-surface {
-  scroll-padding-block: 1rem calc(6rem + env(safe-area-inset-bottom, 0px));
+  scroll-padding-block: 1rem;
 }
 
 /* ─── 统一卡片表面：一层语义，替代 33 种漂移组合 ─── */
@@ -426,3 +426,25 @@
 
 .kg-dim { opacity: 0.16; }
 .kg-dim-hover { opacity: 0.48; }
+
+/* ─── 附件在线预览：docx-preview 渲染容器 ───
+   docx 渲染结果本身是"白纸黑字"，不随主题反转；外层给固定白底与内边距，
+   并限制图片/表格宽度，避免在窄卡片里横向溢出。 */
+.tl-docx-host .tl-docx-wrapper {
+  background: transparent !important;
+  padding: 0 !important;
+}
+.tl-docx-host .tl-docx {
+  background: #fff !important;
+  box-shadow: none !important;
+  margin: 0 auto 16px !important;
+  color: #000;
+}
+.tl-docx-host .tl-docx img { max-width: 100% !important; height: auto; }
+.tl-docx-host .tl-docx table { max-width: 100%; border-collapse: collapse; }
+
+/* ─── 作业解析视图：解析出的任意汉字都可能不在本地子集字体内，
+   优先使用系统中文兜底字体，避免生僻字显示为方块。 */
+.tl-outline-block {
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}

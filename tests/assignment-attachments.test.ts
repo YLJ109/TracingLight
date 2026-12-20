@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,7 @@ import { extractFilesText } from '../src/lib/file-extract';
 import config from '../next.config';
 
 test('assignment attachments stay private and follow answer ownership and the grading roster', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'tl-assignment-attachments-'));
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'tl-assignment-attachments-'));
   const prior = { ...process.env };
   const secret = randomBytes(32).toString('hex');
   Object.assign(process.env, { DATABASE_PATH:join(directory,'test.db'), ASSIGNMENT_ATTACHMENT_DIR:join(directory,'files'), TRACINGLIGHT_SQLITE_DRIVER:'sqljs', JWT_SECRET:secret });

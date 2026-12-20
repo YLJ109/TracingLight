@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { pendingGradeEdits } from '@/services/grade-review';
 import { getDb } from '@/storage/database/db';
 import { requireAuth } from '@/lib/server-auth';
 import { eq, inArray, and } from 'drizzle-orm';
 import { assignment, question, knowledgePoint, answer, gradingTask, user, course } from '@/storage/database/shared/schema';
 import { canGradeRoster } from '@/lib/teacher-scope';
+import { isArchivedCoursework } from '@/lib/assignment-kind';
+import { readArchivedCoursework } from '@/services/archived-coursework';
 
 export async function GET(
   request: NextRequest,
@@ -115,6 +118,8 @@ export async function GET(
     // Merge questions with answers and gradings
     const answerMap = new Map(answers.map((a) => [a.question_id, a]));
     const gradingMap = new Map(latestGradings.map((g) => [g.question_id, g]));
+    const pending=new Map(pendingGradeEdits(db,assignmentId,studentIdNum)
+      .map(({task,record})=>[task.id,{score:record.final_score,comment:record.comment}]));
 
     const details = questions.map((q) => {
       const qId = q.id as number;
@@ -128,7 +133,7 @@ export async function GET(
             : null,
         },
         answer: ans || null,
-        grading: grading || null,
+        grading: grading ? {...grading,pending_review:pending.get(grading.id)??null} : null,
       };
     });
 
@@ -138,6 +143,11 @@ export async function GET(
       0
     );
     const gradedCount = latestGradings.length;
+    const original = questions.length===1 && isArchivedCoursework(questions[0]) ? details[0].answer : null;
+    const archive = original?.is_submitted ? {
+      questions: await readArchivedCoursework(original.student_answer,studentIdNum),
+      original: original.student_answer,
+    } : null;
 
     return NextResponse.json({
       success: true,
@@ -145,6 +155,7 @@ export async function GET(
         assignment: assignmentWithCourse,
         student,
         details,
+        archive,
         summary: {
           totalScore,
           fullScore: asgn.total_score,

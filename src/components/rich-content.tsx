@@ -4,12 +4,14 @@
  * 富内容渲染组件：自动兼容
  * - 富文本 HTML（代码块/图片/表格，sanitize 白名单清洗）
  * - LaTeX 公式（$$..$$ 与 $..$，KaTeX 渲染）
+ * - Markdown（代码围栏、标题、引用与行内代码）
  * - 纯文本（按原文展示，保留换行）
  * 用于错题本、批改对比、答案展示等场景。
  */
 import { Label as UiLabel } from '@/i18n/locale';
 import { memo } from 'react';
 import 'highlight.js/styles/github.css';
+import RichContentView from './rich-content-view';
 import { isRichHTML, renderRichContent } from '@/lib/rich-text';
 
 interface RichContentProps {
@@ -20,6 +22,10 @@ interface RichContentProps {
 function RichContentInner({ content, className }: RichContentProps) {
   const text = content || '';
   if (!text) return <span className={className}>—</span>;
+
+  if (/^ {0,3}(?:```|~~~|#{1,6}\s|>\s)/m.test(text) || /`[^`\n]+`/.test(text)) {
+    return <RichContentView content={text} className={className} />;
+  }
 
   if (isRichHTML(text)) {
     return (

@@ -1,5 +1,6 @@
 'use client';
 
+import { ConfirmAction } from '@/features/admin/confirm-action';
 import { Label as UiLabel, localMessage, useUiText } from '@/i18n/locale';
 import { FeatureIcon } from '@/components/ui/feature-icon';
 import { useState, useRef, useEffect, useCallback } from 'react';
@@ -196,10 +197,12 @@ export default function AssistantPage() {
     } catch { toast.error(localMessage('无法创建会话，请重试')); }
   };
 
+  const [conversationAction,setConversationAction]=useState<{kind:'delete'|'clear';id:number}>();
+  const [conversationBusy,setConversationBusy]=useState(false);
+
   // 删除会话
   const deleteSession = async (id: number) => {
     try {
-      if(!window.confirm(localMessage('删除此对话及其中的全部消息？'))) return;
       const response=await apiFetch('/api/ai/assistant/session?id='+id,{method:'DELETE'});
       if(!response.ok || !(await response.json()).success) throw new Error();
       drafts.current.delete(id);
@@ -213,8 +216,8 @@ export default function AssistantPage() {
   };
 
   // 清空当前对话（保留会话）
-  const clearActive = async () => {
-    if (!activeId || loading || !window.confirm(localMessage('清空当前对话的全部消息？'))) return;
+  const clearActive = async (activeId:number) => {
+    if (loading) return;
     try {
       const response=await apiFetch('/api/ai/assistant/session', {
         method: 'PUT',
@@ -427,10 +430,24 @@ export default function AssistantPage() {
   const removePending = (idx: number) => setPending((prev) => prev.filter((_, i) => i !== idx));
 
   const sessionList = <SessionList {...{sessions,activeId,loading,loadingSessions,historyError,sessionQuery,setSessionQuery,
-    editingId,setEditingId,editTitle,setEditTitle,createSession,loadSessions,saveRename,switchSession,deleteSession}}/>;
+    editingId,setEditingId,editTitle,setEditTitle,createSession,loadSessions,saveRename,switchSession,deleteSession:id=>setConversationAction({kind:'delete',id})}}/>;
 
   return (
     <div ref={viewportRef} className="flex h-full overflow-hidden bg-card md:min-h-[26rem] md:rounded-xl md:border md:shadow-xs max-md:fixed max-md:inset-x-0 max-md:top-[var(--chat-top,0px)] max-md:h-[var(--chat-height,100dvh)] max-md:pt-[env(safe-area-inset-top)]">
+      {conversationAction&&<ConfirmAction
+        title={conversationAction.kind==='delete'?'删除对话':'清空对话'}
+        action={conversationAction.kind==='delete'?'确认删除':'确认清空'} destructive busy={conversationBusy}
+        onClose={()=>setConversationAction(undefined)} onConfirm={async()=>{
+          if(conversationBusy)return;
+          setConversationBusy(true);
+          try {
+            if(conversationAction.kind==='delete')await deleteSession(conversationAction.id);
+            else await clearActive(conversationAction.id);
+            setConversationAction(undefined);
+          } finally { setConversationBusy(false); }
+        }}>
+        <UiLabel>{conversationAction.kind==='delete'?'删除此对话及其中的全部消息？':'清空当前对话的全部消息？'}</UiLabel>
+      </ConfirmAction>}
       {/* 左侧会话栏（桌面） */}
       <aside className="hidden w-56 shrink-0 flex-col border-r bg-muted/35 p-3 lg:flex xl:w-64 xl:p-4">
         {sessionList}
@@ -460,7 +477,7 @@ export default function AssistantPage() {
           <Button className="ms-auto size-11 lg:hidden" size="icon" variant="ghost" aria-label={uiText("新对话")} title={uiText("新对话")}
             onClick={createSession} disabled={loading}><SquarePen className="size-5"/></Button>
           {activeId && messages.length>0 && <Button aria-label={uiText("清空对话")} title={uiText("清空当前对话")} variant="ghost"
-            className="text-muted-foreground hover:text-destructive max-md:size-11" disabled={loading} onClick={clearActive}>
+            className="text-muted-foreground hover:text-destructive max-md:size-11" disabled={loading} onClick={()=>{if(activeId)setConversationAction({kind:'clear',id:activeId});}}>
             <Eraser/><span className="hidden md:inline"><UiLabel>清空对话</UiLabel></span>
           </Button>}
         </header>

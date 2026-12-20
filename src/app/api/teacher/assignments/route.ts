@@ -10,6 +10,7 @@ import { getTeacherCourseIds, getTeacherClassIds } from '@/lib/teacher-scope';
 import { isObjectiveType } from '@/lib/objective-grading';
 import { allocateScores } from '@/lib/score-allocator';
 import { writeAudit } from '@/lib/audit';
+import { pendingGradeAssignmentIds } from '@/services/grade-review';
 
 /** 作业配置的每题分值总和（question_scores 以 {questionId: score} 存储，key 为字符串） */
 function sumScores(qs: unknown): number {
@@ -38,6 +39,9 @@ export async function GET(request: NextRequest) {
       .where(and(...asgnFilters))
       .orderBy(desc(assignment.created_at))
       .execute();
+    const questionIds=[...new Set(assignments.flatMap(row=>row.question_ids as number[]))];
+    const labIds=new Set(questionIds.length?db.select({id:question.id, question_type:question.question_type, source:question.source, options:question.options}).from(question)
+      .where(and(inArray(question.id,questionIds),eq(question.question_type,'attachment'))).all().filter(isLabReportQuestion).map(row=>row.id):[]);
 
     // Get all students (filtered by class)
     // 跨租户隔离：仅当前教师授课班级下的学生
@@ -46,6 +50,7 @@ export async function GET(request: NextRequest) {
     studentFilters.push(inArray(user.class_id, classIds));
     if (classId) studentFilters.push(eq(user.class_id, Number(classId)));
     const assignmentIds = assignments.map(row => row.id);
+    const pendingRevisions=pendingGradeAssignmentIds(db,assignmentIds);
 
     const allStudents = await db.select({
       id: user.id,
@@ -136,11 +141,13 @@ export async function GET(request: NextRequest) {
 
       return {
         ...asgn,
-        grades_published:!!asgn.grades_published && !allAnswers.some(a=>a.assignment_id===asgn.id&&a.release_pending),
+        grades_published:!!asgn.grades_published && !pendingRevisions.has(asgn.id) &&
+          !allAnswers.some(a=>a.assignment_id===asgn.id&&a.release_pending),
         phase: assignmentPhase(asgn),
         course: selectedCourse ?? null,
         full_score: fullScore,
         question_count: totalQuestions,
+        is_lab_report: ids.some(id=>labIds.has(id)),
         submitted_count: submittedCount,
         graded_count: gradedCount,
         total_students: members.length,
@@ -289,3 +296,4 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: '创建作业失败' }, { status: 500 });
   }
 }
+import { isLabReportQuestion } from '@/lib/assignment-kind';

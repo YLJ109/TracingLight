@@ -69,18 +69,19 @@ export function sanitizeRichHTML(html: string): string {
 /** 富文本 → 纯文本（用于 AI 批改提示词与无意义判定） */
 export function htmlToPlainText(html: string): string {
   if (!html) return '';
-  if (typeof window === 'undefined') {
-    // SSR 简易剥离
-    return html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-  }
-  const div = document.createElement('div');
-  div.innerHTML = html;
-  return (div.innerText || div.textContent || '').replace(/\u00a0/g, ' ').trim();
+  // 富文本中的换行、行首缩进和转义运算符都是编程答案的一部分。
+  return decodeEntities(html
+    .replace(/<br\s*\/?\s*>/gi, '\n')
+    .replace(/<\/(?:p|div|pre|li|tr|h[1-6])\s*>/gi, '\n')
+    .replace(/<\/(?:td|th)\s*>/gi, '\t')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/&nbsp;|&#160;|&#xa0;|\u00a0/gi, ' ')
+    .replace(/\r\n?/g, '\n')).replace(/^\n+|\n+$/g, '').replace(/^\s+$/, '');
 }
 
 /** 是否为富文本 HTML 作答（含块级/图片标记） */
 export function isRichHTML(value: string): boolean {
-  return !!value && /<(img|table|p|div|pre|ul|ol|h\d|br)[\s>]/i.test(value);
+  return !!value && /<(img|table|p|div|pre|ul|ol|h\d|br)[\s/>]/i.test(value);
 }
 
 

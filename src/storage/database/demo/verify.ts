@@ -1,5 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { getDb, getSqlite } from '../db';
-import { assignment, exam, gradingTask, examAppeal, examEnroll, errorBook, examAttempt, studyPlan } from '../shared/schema';
+import { assignment, exam, gradingTask, examAppeal, examEnroll, errorBook, examAttempt, studyPlan, question } from '../shared/schema';
 import { studentExams, studentWork } from '../../../services/student-coursework';
 import { order, workState } from '../../../features/assignments/work-state';
 import type { DemoContext } from './context';
@@ -18,12 +19,16 @@ export function verify(ctx:DemoContext, scenarios:boolean) {
   const db = getDb();
   const tasks = db.select().from(assignment).all();
   const exams = db.select().from(exam).all();
+  // 实验报告作业允许单题（1 道 attachment 题），其余作业仍须满足 20~30 题。
+  const labQuestionIds = new Set(db.select({id:question.id}).from(question)
+    .where(eq(question.question_type,'attachment')).all().map(r=>r.id));
   for (const paper of [...tasks,...exams]) {
     const ids = paper.question_ids as number[];
     const scores = paper.question_scores as Record<number,number>;
+    const labReport = ids.length === 1 && labQuestionIds.has(ids[0]);
     const short = ids.length>=20 && ids.length<=30;
     const long = 'exam_type' in paper && ids.length>=50 && ids.length<=60;
-    if ((!short && !long) || ids.length !== new Set(ids).size ||
+    if ((!short && !long && !labReport) || ids.length !== new Set(ids).size ||
         !scores || ids.length !== Object.keys(scores).length || ids.some(id=>!(scores[id]>0)) ||
         paper.total_score !== 100 || ids.reduce((n,id)=>n+scores[id],0)!==100) {
       throw Error('题量或分值异常：' + paper.title);

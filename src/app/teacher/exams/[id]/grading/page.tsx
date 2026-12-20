@@ -15,7 +15,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { SetActiveNav } from '@/components/app-shell';
 import { questionTypeLabel } from '@/lib/labels';
 import { BackButton } from '@/components/ui/back-button';
-import RichContentView from '@/components/rich-content-view';
+import { ReviewContent } from '@/features/exams/review-content';
 import { RefreshCw, Send, CheckCircle2, ClipboardList, Sparkles, Wand2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -34,7 +34,7 @@ interface GradingRow {
   grading_id: number; student_id: number; student_name: string; student_answer: string;
   full_score: number; status: string;
   ai_total_score: number | null; ai_overall_comment: string | null;
-  ai_dimension_scores: Record<string, number> | null; ai_annotations: Array<{ content?: string; type?: string; point_deduction?: number }> | null;
+  ai_dimension_scores: Record<string, number> | null; ai_annotations: Array<{ content?: string; comment?: string; type?: string; point_deduction?: number }> | null;
   ai_unmastered_ids: number[] | null; ai_generated_probability: number | null;
 }
 interface GradingGroup {
@@ -245,7 +245,7 @@ export default function ExamGradingPage() {
                   </div>
                 )}
                 {active.answer && (
-                  <div className="text-xs text-emerald-700 bg-emerald-50 rounded-lg p-2.5"><b><UiLabel>参考答案：</UiLabel></b>{active.answer}</div>
+                  <div className="text-xs text-emerald-700 bg-emerald-50 rounded-lg p-2.5"><b><UiLabel>参考答案：</UiLabel></b><ReviewContent type={active.question_type} value={active.answer} reference /></div>
                 )}
                 {active.analysis && (
                   <div className="text-xs text-muted-foreground bg-sky-50 rounded-lg p-2.5 whitespace-pre-wrap"><b><UiLabel>解析：</UiLabel></b>{active.analysis}</div>
@@ -270,7 +270,7 @@ export default function ExamGradingPage() {
                     </div>
                     <div className="bg-white border border-slate-100 rounded-lg p-3 text-sm text-slate-600">
                       <div className="text-xs text-muted-foreground mb-1"><UiLabel>学生作答</UiLabel></div>
-                      <RichContentView content={g.student_answer} />
+                      <ReviewContent type={active.question_type} value={g.student_answer} />
                     </div>
 
                     {g.ai_overall_comment && (
@@ -280,7 +280,12 @@ export default function ExamGradingPage() {
                         {(g.ai_annotations || []).length > 0 && (
                           <ul className="text-xs text-muted-foreground space-y-1 pt-1 border-t border-violet-100/70">
                             {g.ai_annotations!.map((a, idx) => (
-                              <li key={idx}>• {a.content}</li>
+                              <li key={idx} className="[overflow-wrap:anywhere]">
+                                {a.content && <span className="whitespace-pre-wrap font-medium">{a.content}</span>}
+                                {a.comment && <span className="block">{a.comment}</span>}
+                                {typeof a.point_deduction === 'number' && a.point_deduction > 0 &&
+                                  <span className="text-amber-800"><UiLabel>建议扣分</UiLabel> {a.point_deduction}</span>}
+                              </li>
                             ))}
                           </ul>
                         )}

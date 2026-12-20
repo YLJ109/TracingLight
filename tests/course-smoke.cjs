@@ -165,7 +165,24 @@ async function suite({browser,baseURL,checkLayout,loginRole,views}) {
   const results=(await (await matched).json()).data;
   assert.ok(results.questions.some(q=>q.id===hidden.id));
   await teacher.getByLabel('编辑题目').first().click();
-  await teacher.getByRole('dialog').waitFor();
+  const questionDialog=teacher.getByRole('dialog');
+  await questionDialog.waitFor();
+  const typeTrigger=questionDialog.getByRole('combobox',{name:'题型',exact:true});
+  await questionDialog.evaluate(el=>Promise.allSettled(el.getAnimations().map(animation=>animation.finished)));
+  const triggerBox=await typeTrigger.boundingBox();
+  await typeTrigger.click();
+  const questionTypes=teacher.getByRole('listbox');
+  await questionTypes.waitFor();
+  await questionTypes.evaluate(el=>Promise.allSettled(el.getAnimations().map(animation=>animation.finished)));
+  const popupBox=await questionTypes.boundingBox();
+  assert.ok(Math.abs(triggerBox.x-popupBox.x)<5 && popupBox.height<=260);
+  await teacher.keyboard.press('Escape');
+  const pointName='浏览器验收知识点 '+Date.now();
+  await questionDialog.getByRole('textbox',{name:'搜索或输入知识点名称'}).fill(pointName);
+  const created=response(teacher,'/api/teacher/knowledge-points','POST');
+  await questionDialog.getByRole('button',{name:'添加',exact:true}).click();
+  assert.ok((await created).ok());
+  await questionDialog.getByRole('combobox',{name:'选择知识点'}).getByText(pointName).waitFor();
   await teacher.keyboard.press('Escape');
   assert.equal(await teacher.getByText('清空选择').count(),0);
   await teacher.goto('/teacher/ai-generate?course_id=1');
@@ -326,8 +343,8 @@ async function suite({browser,baseURL,checkLayout,loginRole,views}) {
   await click(student,'发送问题');
   await student.getByText(/回复中断/).first().waitFor();
   await student.route('**/api/ai/assistant/session*',route=>route.fulfill({status:503,json:{success:false}}),{times:1});
-  student.once('dialog',d=>d.accept());
   await click(student,'清空对话');
+  await click(student,'确认清空');
   await student.getByText('清空失败，请刷新后重试').first().waitFor();
   await student.getByText(/模拟未完成的消息/).first().waitFor();
   console.log('Recommendation tabs and simulated stream interruption OK');
@@ -385,6 +402,10 @@ async function verifyMaps(teacher,student){
   await teacher.waitForTimeout(250);
   await student.goto('/student/knowledge-graph?course_id=1');
   await student.locator('main svg [role=button]').first().waitFor();
+  assert.equal(await student.getByRole('button',{name:'环图',exact:true}).getAttribute('aria-pressed'),'true');
+  await student.locator('main svg .main-g > circle').first().waitFor();
+  await student.getByRole('button',{name:'脉络',exact:true}).click();
+  await student.locator('main svg [data-node] rect').first().waitFor();
   for (const [key,page] of [['teacher',teacher],['student',student]]) {
     for(const [width,height] of [[1366,768],[390,844]]){
       await page.setViewportSize({width,height});

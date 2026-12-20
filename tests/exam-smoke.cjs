@@ -187,6 +187,10 @@ async function suite({browser,baseURL,loginRole,views,checkLayout}){
   await take.locator('aside nav a[href="/student/exams"]').waitFor();
   await take.close();
   assert.equal((await api(student,urls[0]+'/submit',{answers:[]})).status(),400);
+  const receipt=await api(student,urls[0]+'/submit',{attempt_id:target.attempt.id,answers:[]});
+  assert.equal(receipt.status(),200);
+  assert.ok((await receipt.json()).submitted_at);
+  assert.equal((await api(student,urls[0]+'/submit',{attempt_id:target.attempt.id+1,answers:[]})).status(),409);
   assert.equal((await api(student,urls[0]+'/answer',{answers:[]})).status(),403);
   const result=async()=> (await student.request.get('/api'+urls[1])).json();
   const hidden=await result();
@@ -206,8 +210,8 @@ async function suite({browser,baseURL,loginRole,views,checkLayout}){
   await teacher.getByRole('spinbutton').first().fill('31');
   await act(teacher,'保存',urls[4]);
   await view(7,'text=分数分布');
-  teacher.once('dialog',d=>d.accept());
-  await act(teacher,'公布成绩',urls[6]+'/publish-grades');
+  await click(teacher,'公布成绩');
+  await act(teacher,'确认公布',urls[6]+'/publish-grades');
   await view(1,'text=最终得分');
   const old=await result();
   const panel=student.getByRole('region',{name:'本次复习重点'});
@@ -267,10 +271,15 @@ async function suite({browser,baseURL,loginRole,views,checkLayout}){
   assert.equal(check.summary.graded,1);
   assert.equal(check.summary.avg_percent,0);
   assert.equal((await api(student,urls[3]+'/'+early+'/start',{})).status(),403);
-  const late=await create({time_mode:'window',end_at:new Date(Date.now()+3500).toISOString()});
+  // Wait for the paper to render before exercising its real server deadline.
+  const late=await create({time_mode:'window',end_at:new Date(Date.now()+20000).toISOString()});
   assert.equal((await api(student,urls[3]+'/'+late+'/start',{})).status(),200);
+  const paper=student.waitForResponse(r=>new URL(r.url()).pathname==='/api'+urls[3]+'/'+late+'/take');
   await student.goto(urls[3]+'/'+late+'/take');
-  await student.getByText('提交成功',{exact:true}).waitFor();
+  assert.equal((await paper).status(),200);
+  await student.locator('[data-exam]').waitFor();
+  await student.getByText('提交成功',{exact:true})
+    .or(student.getByText('已交卷，等待成绩公布',{exact:true})).first().waitFor({timeout:30000});
   assert.equal((await api(student,urls[3]+'/'+late+'/answer',{answers:[]})).status(),403);
   console.log('Stale versions, draft edits, early close and server deadline OK');
   assert.deepEqual(errors,[]);

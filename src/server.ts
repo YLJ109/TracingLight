@@ -21,6 +21,7 @@ if (!process.env.AI_PROVIDER && existsSync('.env.deepseek.local')) {
 // Next 生产模式在启动时会快照 public 目录，之后新增到 public 的文件不会被静态服务识别（404）。
 // 因此对 /uploads/ 下的文件直接读磁盘静态返回，确保上传的头像等立即可访问，无需重启。
 const PUBLIC_DIR = resolve(process.cwd(), 'public');
+const PROFILE_UPLOADS = process.env.TL_PUBLIC_UPLOAD_DIR;
 const MIME: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
@@ -31,10 +32,17 @@ const MIME: Record<string, string> = {
 /** 命中 public 下的已有文件则直接流式返回（true），否则返回 false 交还 Next */
 function servePublicFile(req: import('http').IncomingMessage, res: import('http').ServerResponse, pathname: string): boolean {
   if (!pathname.startsWith('/uploads/')) return false;
-  const filePath = resolve(PUBLIC_DIR, '.' + pathname);
+  const root = PROFILE_UPLOADS ? resolve(PROFILE_UPLOADS) : PUBLIC_DIR;
+  const filePath = PROFILE_UPLOADS ? resolve(root, pathname.slice('/uploads/'.length)) : resolve(root, '.' + pathname);
   // 防目录穿越：用 relative 判断，杜绝 URL 编码解码差异、同名前缀目录(public-xxx)、
   // 以及 Windows 盘符大小写等 startsWith 探测不到的绕过；未越界时 relative 结果不会以 .. 开头
-  const rel = relative(PUBLIC_DIR, filePath);
+  const rel = relative(root, filePath);
+  if (PROFILE_UPLOADS && (rel.startsWith('..') || isAbsolute(rel) || !/[\\/]/.test(rel) ||
+      !existsSync(filePath) || statSync(filePath).isDirectory())) {
+    res.writeHead(404);
+    res.end();
+    return true;
+  }
   if (rel.startsWith('..') || isAbsolute(rel)) return false;
   // Old assignment files occupied the uploads root. Public files now require a category.
   if (/^uploads[\\/][^\\/]+$/i.test(rel)) return false;
@@ -117,6 +125,8 @@ app.prepare().then(async () => {
     try {
       const parsedUrl = parse(req.url!, true);
       const pathname = parsedUrl.pathname || '/';
+      const desktopMode = process.env.TL_LOCAL_DESKTOP_MODE;
+      if (desktopMode === 'standard' || desktopMode === 'demo') res.setHeader('X-TracingLight-Desktop-Mode',desktopMode);
       if (/^\/student\/exams\/\d+\/take\/?$/.test(pathname)) {
         res.setHeader('X-Frame-Options','DENY');
         res.setHeader('X-Content-Type-Options','nosniff');

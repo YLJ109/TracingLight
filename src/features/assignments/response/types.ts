@@ -24,11 +24,13 @@ export interface AnswerDetail {
     status: string;
     dimension_scores: { knowledge_accuracy: number; logic_completeness: number; expression_clarity: number; expansion: number } | null;
     ai_score?: number | null;
+    teacher_comment?: string | null;
     annotations: Array<{ content: string; type: string; comment: string; point_deduction: number }>;
   } | null;
 }
 
 export interface AssignmentDetail {
+  archive?: ArchivedWork | null;
   question_scores?: Record<number,number> | null;
   student_id: number;
   id: number;
@@ -62,3 +64,4 @@ export interface ReceivedPeerReview {
 }
 
 export type Grading = NonNullable<AnswerDetail['grading']>;
+import type { ArchivedWork } from '@/features/assignments/archived-work';

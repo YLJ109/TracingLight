@@ -16,6 +16,7 @@ import { QuestionCard } from '@/features/assignments/response/question-card';
 import { AnswerNavigator } from '@/features/assignments/response/answer-navigator';
 import { Results } from '@/features/assignments/response/results';
 import type { Grading } from '@/features/assignments/response/types';
+import { ArchivedWorkView } from '@/features/assignments/archived-work';
 
 function jump(id:number) {
   requestAnimationFrame(()=>{
@@ -55,6 +56,15 @@ function AssignmentWorkspace({assignmentId,redo}:{assignmentId:string;redo:boole
     );
   }
 
+  if(detail.archive)return <PageFrame>
+    <header className="flex flex-wrap items-center gap-3">
+      <BackButton/>
+      <h1 className="flex-1 text-lg font-semibold">{detail.title}</h1>
+      {detail.my_score!=null&&<span className="text-sm tabular-nums"><UiLabel>原成绩</UiLabel> {formatScore(detail.my_score)} / {formatScore(detail.total_score)}</span>}
+    </header>
+    {detail.grades_published ? <ArchivedWorkView archive={detail.archive}/> :
+      <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground"><UiLabel>作业已提交，成绩公布后可查看原卷和批语。</UiLabel></p>}
+  </PageFrame>;
   const expired = (detail.status === 'closed' && !redoMode && !detail.allow_resubmit) || (!redoMode && !detail.allow_resubmit && Date.parse(detail.end_time) < now);
   const notStarted = Date.parse(detail.start_time) > now;
   const locked = expired || notStarted || (detail.returned && !redoMode) ||
@@ -62,6 +72,7 @@ function AssignmentWorkspace({assignmentId,redo}:{assignmentId:string;redo:boole
   const answered = new Set(detail.questions.filter(q=>hasResponse(q.question_type,answers[q.id])).map(q=>q.id));
 
   const sections=assignmentSections(detail.questions);
+  const report=detail.questions.length===1&&detail.questions[0].question_type==='attachment';
   const number=new Map(detail.questions.map((q,i)=>[q.id,i+1]));
   const grades=new Map<number,Grading>();
   const published=detail.grades_published && detail.my_score!==null && !redoMode;
@@ -127,17 +138,17 @@ function AssignmentWorkspace({assignmentId,redo}:{assignmentId:string;redo:boole
 
     <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-4">
       {published && <TabsList className="grid w-full max-w-md grid-cols-3">
-        <TabsTrigger value="questions"><FileText/><UiLabel>题目</UiLabel></TabsTrigger>
+        <TabsTrigger value="questions"><FileText/><UiLabel>{report?'报告':'题目'}</UiLabel></TabsTrigger>
         <TabsTrigger value="result"><Trophy/><UiLabel>批改结果</UiLabel></TabsTrigger>
         <TabsTrigger value="analysis"><Sparkles/><UiLabel>解析</UiLabel></TabsTrigger>
       </TabsList>}
-      <TabsContent value="questions" className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <TabsContent value="questions" className={'grid min-w-0 items-start gap-4 '+(report?'':'lg:grid-cols-[minmax(0,1fr)_17rem]')}>
         <div className="min-w-0 space-y-5">
           {sections.map(section=><section key={section.items[0].id} className="space-y-3">
-            <h2 className="flex flex-wrap items-center gap-3 font-semibold">
+            {!report&&<h2 className="flex flex-wrap items-center gap-3 font-semibold">
               {section.title}
               <span className="text-xs font-normal text-muted-foreground">{section.items.length} <UiLabel>题 · 共</UiLabel> {formatScore(section.items.reduce((sum,q)=>sum+q.default_score,0))} <UiLabel>分</UiLabel></span>
-            </h2>
+            </h2>}
             {section.items.map(q=><QuestionCard key={q.id} q={q} number={number.get(q.id)!}
               grade={grades.get(q.id)} value={answers[q.id]??''}
               disabled={!!locked || submitting || grades.has(q.id)}

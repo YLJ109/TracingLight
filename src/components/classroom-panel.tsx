@@ -74,7 +74,7 @@ function Composer({courseId,submit,busy,done}:{courseId:number;submit:Submit;bus
       {kind==='survey' && <label className="block space-y-2 text-sm">
         <span><UiLabel>每行一题，用 | 分隔题目和选项，多选题以 * 开头。最多 10 题，每题 2 至 6 项。</UiLabel></span>
         <Textarea rows={6} value={questions} onChange={e=>setQuestions(e.target.value)}
-          placeholder={uiText('课堂节奏如何 | 偏快 | 合适 | 偏慢\n*希望增加哪些内容 | 例题 | 演示 | 实操')}/>
+          placeholder={uiText('课堂节奏如何 | 偏快 | 合适 | 偏慢\n*希望增加哪些内容 | 例题 | 操作讲解 | 实操')}/>
         {questions&&!validSurvey(survey)&&<span role="alert"><UiLabel>请检查题目、选项数量和重复内容。</UiLabel></span>}
       </label>}
       {choice && <div className="space-y-2">

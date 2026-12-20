@@ -22,14 +22,15 @@ export function SearchField({className,placeholder,...props}:ComponentProps<'inp
   </label>;
 }
 
-export function ChoiceField({value,onChange,options,label,className,disabled,container}:{
+export function ChoiceField({value,onChange,options,label,className,disabled,container,compact}:{
   value:string;onChange:(value:string)=>void;options:{value:string;label:string}[];
-  label:string;className?:string;disabled?:boolean;container?:HTMLElement|null;
+  label:string;className?:string;disabled?:boolean;container?:HTMLElement|null;compact?:boolean;
 }) {
   const uiText=useUiText();
   return <Select value={value} onValueChange={onChange} disabled={disabled}>
     <SelectTrigger aria-label={uiText(label)} className={cn('w-40',className)}><SelectValue placeholder={uiText(label)}/></SelectTrigger>
-    <SelectContent container={container}>{options.map(o=><SelectItem key={o.value} value={o.value}><UiLabel>{o.label}</UiLabel></SelectItem>)}</SelectContent>
+    <SelectContent container={container} position={compact ? "popper" : undefined}
+      align={compact ? "start" : undefined} className={compact ? "max-h-[min(16rem,var(--radix-select-content-available-height))]" : undefined}>{options.map(o=><SelectItem key={o.value} value={o.value}><UiLabel>{o.label}</UiLabel></SelectItem>)}</SelectContent>
   </Select>;
 }
 

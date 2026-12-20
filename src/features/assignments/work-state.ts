@@ -11,7 +11,7 @@ export type State = keyof typeof states;
 export interface Work {
   id:number; title:string; course_id:number; course_name:string; status:State;
   start_time:string; end_time:string; total_score:number; question_count:number;
-  grades_published:boolean; my_score?:number;
+  grades_published:boolean; my_score?:number; is_lab_report?:boolean;
 }
 export const order = Object.keys(states) as State[];
 

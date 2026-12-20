@@ -1057,3 +1057,62 @@ test('regrading a topic on the same day updates one snapshot and preserves the o
   const logs=getDb().all<{mastery_rate:number;error_count:number}>(rawSql.raw('SELECT mastery_rate,error_count FROM knowledge_mastery_log WHERE student_id=3 AND knowledge_point_id=9819 ORDER BY recorded_at'));
   assert.deepEqual(logs.map(r=>[r.mastery_rate,r.error_count]),[[100,0],[35,2]]);
 });
+
+test('code grading retains indentation, operators and editor line breaks',async()=>{
+  const {htmlToPlainText,isRichHTML}=await import('../src/lib/rich-text');
+  assert.ok(isRichHTML('a<br/>b'));
+  assert.equal(htmlToPlainText('<p>def f(x):<br>&nbsp;   if x &lt; 2:<br/>        return x &amp; 1</p><p>f(1)</p>'),
+    'def f(x):\n    if x < 2:\n        return x & 1\nf(1)');
+});
+
+test('numeric choices are solved without the answer key before saving',async t=>{
+  const q={...item,content:'10×20+20+20×5+5 等于多少？',options:{A:'435',B:'430',C:'415',D:'405'}};
+  const messages:string[]=[];
+  const replies=[[q],[{id:1,result:325}],[{...q,options:{...q.options,A:'325'}}],[{id:1,result:325}]];
+  t.mock.method(globalThis,'fetch',async (_url:unknown, options:RequestInit)=>{
+    messages.push(JSON.stringify(JSON.parse(String(options.body)).messages));
+    return Response.json({choices:[{message:{content:JSON.stringify(replies.shift())},finish_reason:'stop'}]});
+  });
+  const run=()=>generate(request('/api/ai/generate-questions',{...payload,persist:true}));
+  assert.equal((await run()).status,422);
+  assert.doesNotMatch(messages[1],/435|430|415|405/);
+  assert.equal((await run()).status,200);
+  assert.equal(messages.length,4);
+});
+
+test('independent numeric checks handle units, ratios, precision and incompatible values',async t=>{
+  const replies:unknown[]=[];
+  t.mock.method(globalThis,'fetch',async ()=>Response.json({choices:[{message:{content:JSON.stringify(replies.shift())},finish_reason:'stop'}]}));
+  for(const [values,result,status] of [
+    [['0.3','0.4','0.5','0.6'],0.1+0.2,200],
+    [['25%','50%','75%','100%'],0.5,422],
+    [['1/4','1/2','3/4','1'],0.25,200],
+    [['1.5 kg','2 kg','3 kg','4 kg'],2,422],
+    [['1 m','50 cm','2 m','3 m'],1,200],
+    [['0.33','0.67','0.75','1'],1/3,200],
+    [['0.33','0.67','0.75','1'],0.34,422],
+  ] as const){
+    replies.push([{...item,content:'计算结果，保留两位小数',options:Object.fromEntries(values.map((s,i)=>[String.fromCharCode(65+i),s]))}],[{id:1,result}]);
+    const res=await generate(request('/api/ai/generate-questions',payload));
+    assert.equal(res.status,status,values.join(','));
+    assert.equal(replies.length,0);
+  }
+});
+
+test('pending historical imports withhold the source from both answer collections',async()=>{
+  const {GET}=await import('../src/app/api/student/assignments/[id]/route');
+  sql.run(`INSERT INTO question(id,course_id,knowledge_point_id,question_type,difficulty,source,content,answer,default_score)
+    VALUES(961,1,1,'attachment','medium','historical-import','Archive','private-key-test',10);
+    INSERT INTO assignment(id,course_id,teacher_id,title,question_ids,status,start_time,end_time,grades_published)
+    VALUES(962,1,1,'Archive','[961]','published','2026-01-01','2026-12-01',0);
+    INSERT INTO answer(assignment_id,student_id,question_id,student_answer,is_submitted,submitted_at)
+    VALUES(962,3,961,'private-document-test',1,'2026-10-24 00:00:00');`);
+  const token=jwt.sign({userId:3,username:'student-one',role:'student',token_version:0},SECRET);
+  const res=await GET(new NextRequest('http://localhost/api/student/assignments/962',{headers:{Authorization:'Bearer '+token}}),{params:Promise.resolve({id:'962'})});
+  assert.equal(res.status,200);
+  const {data}=await res.json();
+  assert.deepEqual(data.archive,{original:null,questions:[]});
+  assert.equal(data.questions[0].student_answer,null);
+  assert.equal(data.answers[0].student_answer,null);
+  assert.doesNotMatch(JSON.stringify(data),/private-(document|key)-test/);
+});

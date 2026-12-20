@@ -66,7 +66,7 @@ export async function saveUpload(
   }
   const { writeFile, mkdir } = await import('fs/promises');
   const { resolve, join } = await import('path');
-  const uploadsDir = resolve(process.cwd(), 'public', 'uploads');
+  const uploadsDir = resolve(process.env.TL_PUBLIC_UPLOAD_DIR || 'public/uploads');
   const dir = join(uploadsDir, category);
   await mkdir(dir, { recursive: true });
   const abs = join(dir, filename);

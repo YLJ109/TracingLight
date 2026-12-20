@@ -11,9 +11,11 @@ python -m venv .venv
 .venv/Scripts/python.exe -m pip install -e ./services/ai -r services/embedding/requirements.txt
 ~~~
 
-模型目录使用 paraphrase-multilingual-MiniLM-L12-v2，包含 tokenizer.json 和 onnx/model_quint8_avx2.onnx。目录写入本机 services/embedding/model.local，或通过 TL_EMBEDDING_DIR 指定。模型权重、虚拟环境与本机路径不提交。部署时同时保留 services/embedding/search.py 并使用项目根目录作为工作目录。应用启动沿用 setup.bat 和 start.bat。
+模型目录使用 paraphrase-multilingual-MiniLM-L12-v2，包含 tokenizer.json 和 onnx/model_quint8_avx2.onnx。ARM64 会优先使用目录中的 onnx/model_qint8_arm64.onnx。目录写入本机 services/embedding/model.local，或通过 TL_EMBEDDING_DIR 指定。模型权重、虚拟环境与本机路径不提交。部署时同时保留 services/embedding/search.py 并使用项目根目录作为工作目录。应用启动沿用 setup.bat 和 start.bat。
 
 ## 检查
+
+GitHub Actions 在 Windows、Linux、macOS 上安装相同的推理依赖，并通过 `python services/embedding/prepare-model.py data/cache/ci-minilm` 准备固定版本的真实模型。脚本会校验下载及缓存文件，模型权重无需加入仓库。
 
 ```powershell
 node --import tsx --test tests/local-embedding.test.ts

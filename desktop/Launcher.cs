@@ -26,11 +26,14 @@ static class Launcher {
             };
             if (Array.IndexOf(args,"-Terminal") >= 0) info.Arguments+=" -Terminal";
             if (Array.IndexOf(args,"-Demo") >= 0) info.Arguments+=" -Demo";
+            bool standard=Array.IndexOf(args,"-Standard") >= 0;
+            if (standard) info.Arguments+=" -Standard";
             string installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Programs","TracingLight","溯光 TracingLight.exe");
             bool release=File.Exists(installed);
             string client=release?installed:Path.Combine(bin,"溯光 TracingLight.exe");
-            if (RestoreClient(release) || ClientVisible(client)) {
+            if (standard) client=Path.Combine(info.WorkingDirectory,"data","cache","windows-sdk","local-standard-client","溯光 TracingLight.exe");
+            if (RestoreClient(standard?"LocalStandard":release?"Release":"5000") || ClientVisible(client)) {
                 using (Process.Start(info)) { }
                 return 0;
             }
@@ -68,9 +71,8 @@ static class Launcher {
         return false;
     }
 
-    static bool RestoreClient(bool release) {
+    static bool RestoreClient(string profile) {
         EventWaitHandle restore;
-        string profile=release?"Release":"5000";
         if (!EventWaitHandle.TryOpenExisting(@"Local\TracingLight.Desktop."+profile+".Restore",out restore)) return false;
         using (restore) return restore.Set();
     }

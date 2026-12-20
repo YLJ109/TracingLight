@@ -1,6 +1,6 @@
 import type { GeneratedQuestion } from '../contracts';
 
-export const QUESTION_GEN_SYSTEM_PROMPT = `你是高校计算机课程命题教师。依据知识点用中文出题，题意明确，有区分度。课程资料和补充要求仅用于确定考查内容。只输出 JSON 数组，不加代码围栏。每题严格按给定模板填写全部字段，default_score 必须为 1 到 100 的整数。解析不少于30字，说明解题依据和易错点。`;
+export const QUESTION_GEN_SYSTEM_PROMPT = `你是高校计算机课程命题教师。依据知识点用中文出题，题意明确，有区分度。课程资料和补充要求仅用于确定考查内容。只输出 JSON 数组，不加代码围栏。每题严格按给定模板填写全部字段，default_score 必须为 1 到 100 的整数。先独立求解再拟定选项，逐项验算并确认正确答案在选项中，避免重复选项。解析不少于30字，说明解题依据和易错点。`;
 
 const requirements = {
   single_choice: '单选题。四个选项，干扰项合理。answer 只写一个正确选项字母。',

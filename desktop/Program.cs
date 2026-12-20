@@ -28,6 +28,8 @@ namespace TracingLight {
 #if CLOUD
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             Run(@"Local\TracingLight.Desktop.Cloud");
+#elif LOCAL_STANDARD
+            Run(@"Local\TracingLight.Desktop.LocalStandard");
 #else
             Run(@"Local\TracingLight.Desktop.Release");
 #endif
@@ -94,6 +96,8 @@ namespace TracingLight {
             Origin=origin;
 #if CLOUD
             Text="溯光云端版";
+#elif LOCAL_STANDARD
+            Text="溯光本地正式版";
 #endif
             Controls.AddRange(new Control[]{web,status,retry,actions,loading});
             foreach (string label in new[]{"最小化","最大化","关闭"}) {
@@ -170,6 +174,10 @@ namespace TracingLight {
             core.Settings.IsNonClientRegionSupportEnabled=true;
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.IsStatusBarEnabled=false;
+#if LOCAL_STANDARD
+            core.Settings.IsGeneralAutofillEnabled=false;
+            core.Settings.IsPasswordAutosaveEnabled=false;
+#endif
             core.Settings.IsBuiltInErrorPageEnabled=false;
             core.Settings.AreDefaultScriptDialogsEnabled=false;
             core.ScriptDialogOpening+=ShowPagePrompt;

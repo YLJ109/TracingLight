@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import platform
 import sqlite3
 import sys
 import time
@@ -16,6 +17,9 @@ def main():
     cache = Path(sys.argv[2])
     data = json.load(sys.stdin)
     model = model_dir / 'onnx' / 'model_quint8_avx2.onnx'
+    arm_model = model_dir / 'onnx' / 'model_qint8_arm64.onnx'
+    if platform.machine().lower() in {'arm64', 'aarch64'} and arm_model.is_file():
+        model = arm_model
     tokenizer = model_dir / 'tokenizer.json'
     version = repr([(str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in (model, tokenizer)])
     tok = Tokenizer.from_file(str(tokenizer))
